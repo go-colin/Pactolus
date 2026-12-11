@@ -1,0 +1,83 @@
+name: Release
+
+# Two ways in, same checks either way:
+#   1. Actions > Release > Run workflow (on main): runs the checks, then creates and pushes the v<version> tag
+#      from the .toc version, then builds the package and the GitHub release. Nothing is tagged unless the checks pass.
+#   2. Pushing a tag yourself (git tag v0.1.5 && git push origin v0.1.5): the checks run and the release is built.
+# CurseForge's own packager watches the same tag push, so a tag is what publishes the CurseForge file too.
+
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Leave empty for a full release, or beta1 / alpha1 etc. for a pre-release file on CurseForge"
+        required: false
+        default: ""
+        type: string
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Releases are made from main or from a tag
+        if: github.ref_type != 'tag' && github.ref != 'refs/heads/main'
+        run: |
+          echo "Run this workflow on main."
+          exit 1
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install lupa
+        run: pip install "lupa>=2.0"
+
+      - name: Offline tests
+        run: python3 -I tests/run_tests.py
+
+      - name: Work out the tag
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          VERSION=$(sed -n 's/^## Version:[[:space:]]*//p' Pactolus.toc | tr -d '\r')
+          if [ -z "$VERSION" ]; then echo "No ## Version in Pactolus.toc"; exit 1; fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v${VERSION}${PRERELEASE:+-$PRERELEASE}"
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "TAG=${TAG}" >> "$GITHUB_ENV"
+
+      - name: Release checks (version in the .toc, Core.lua and CHANGELOG.md, tag, icon, package contents)
+        run: python3 -I tools/check_release.py --tag "$TAG"
+
+      - name: Create and push the tag
+        if: github.ref_type != 'tag'
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists. Bump the version in Pactolus.toc, Core.lua and CHANGELOG.md first."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "Pactolus ${VERSION}"
+          git push origin "${TAG}"
+
+      - name: Package and create the GitHub release
+        uses: BigWigsMods/packager@v2
+        env:
+          GH_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}

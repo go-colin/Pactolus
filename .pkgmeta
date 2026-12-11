@@ -1,0 +1,17 @@
+package-as: Pactolus
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+# Only the addon itself ships: the .toc, the Lua files, Media, LICENSE and CHANGELOG.md.
+# tools/check_release.py fails if anything else would end up in the package.
+ignore:
+  - tests
+  - tools
+  - docs
+  - .github
+  - .gitignore
+  - .gitattributes
+  - .editorconfig
+  - README.md

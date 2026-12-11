@@ -1,0 +1,187 @@
+-- Pactolus: Wrapper. Replaces price, age and exactness lookups on Auctionator.API.v1 with versions that
+-- look at the callerID, and relays Midas updates to the DB-update callbacks of routed callers.
+-- Everything else in Auctionator.API.v1 is left alone.
+local addonName, ns = ...
+local R = ns.Resolver
+
+-- the functions as Auctionator defined them; Resolver reads Auctionator through these
+ns.orig = {}
+-- names wrapped / looked for but not found, for /pactolus status
+ns.wrapped, ns.missing = {}, {}
+
+local installed = false
+
+local function v1()
+    local A = rawget(_G, "Auctionator")
+    local api = type(A) == "table" and A.API or nil
+    local v = type(api) == "table" and api.v1 or nil
+    if type(v) == "table" then return v end
+    return nil
+end
+
+-- what a routed lookup answers once a source has been chosen
+local EXTRACT = {
+    price = function(_, price) return price end,
+    -- Auctionator's contract: whole days, nil when older than 21 days
+    age = function(_, _, age)
+        if age and age > R.MAX_AGE then return nil end
+        return age
+    end,
+    -- "exact" in Auctionator only means a price is stored for the item
+    exact = function() return true end,
+}
+local NEEDS_AGE = { price = false, age = true, exact = false }
+
+local function wrapLookup(v, name, what, byLink)
+    local orig = v[name]
+    if type(orig) ~= "function" then
+        ns.missing[#ns.missing + 1] = name
+        return
+    end
+    ns.orig[name] = orig
+    local extract, needAge, counts = EXTRACT[what], NEEDS_AGE[what], (what == "price")
+
+    v[name] = function(callerID, item, ...)
+        if (byLink and type(item) == "string") or (not byLink and type(item) == "number") then
+            local metric, stats = ns.Route(callerID)
+            if metric then
+                local id = item
+                if byLink then id = R.ResolveLink(item) end
+                if id then
+                    if counts and stats then stats.asked = stats.asked + 1 end
+                    local source, price, age, reason = R.Decide(id, metric, needAge)
+                    if counts and (reason == "nomidas" or reason == "none") then
+                        ns.RecordMiss(id, source ~= nil)
+                    end
+                    if counts and reason == "guard" then ns.guardHits = ns.guardHits + 1 end
+                    if counts and reason == "anysuffix" then ns.variantHits = ns.variantHits + 1 end
+                    if source then
+                        if counts and stats then
+                            if source == "midas" then stats.midas = stats.midas + 1 else stats.fallback = stats.fallback + 1 end
+                        end
+                        return extract(source, price, age)
+                    end
+                elseif counts and stats then
+                    stats.asked = stats.asked + 1
+                    stats.pass = stats.pass + 1
+                end
+            elseif counts and stats then
+                stats.asked = stats.asked + 1
+                stats.pass = stats.pass + 1
+            end
+        end
+        -- not routed, nothing known, or bad arguments (Auctionator raises its own usage error)
+        return orig(callerID, item, ...)
+    end
+    ns.wrapped[#ns.wrapped + 1] = name
+end
+
+---------------------------------------------------------------------------
+-- DB-update callbacks
+---------------------------------------------------------------------------
+local listeners = {}    -- { id = callerID, fn = callback }
+local MAX_LISTENERS = 256
+local pending = false
+
+ns.listenerCount = function() return #listeners end
+
+local function flush()
+    pending = false
+    if not ns.db or not ns.db.enabled then return end
+    if not R.Midas() then return end
+    -- snapshot: a callback may register another listener
+    local snapshot = {}
+    for i = 1, #listeners do snapshot[i] = listeners[i] end
+    for i = 1, #snapshot do
+        local l = snapshot[i]
+        if ns.IsRouted(l.id) then
+            local ok, err = pcall(l.fn)
+            if not ok then
+                local handler = geterrorhandler and geterrorhandler()
+                if handler then handler(err) end
+            end
+        end
+    end
+end
+
+-- Tell routed callers that prices may have changed. Several requests within half a second give one run.
+function ns.NotifyListeners()
+    if pending then return end
+    pending = true
+    if _G.C_Timer and _G.C_Timer.After then
+        _G.C_Timer.After(0.5, flush)
+    else
+        flush()
+    end
+end
+
+local function wrapRegister(v)
+    local orig = v.RegisterForDBUpdate
+    if type(orig) ~= "function" then
+        ns.missing[#ns.missing + 1] = "RegisterForDBUpdate"
+        return
+    end
+    ns.orig.RegisterForDBUpdate = orig
+    v.RegisterForDBUpdate = function(callerID, callback, ...)
+        -- Auctionator validates the arguments first and keeps its own subscription
+        local result = orig(callerID, callback, ...)
+        if type(callerID) == "string" and callerID ~= "" and callerID ~= ns.CALLER_ID
+            and type(callback) == "function"
+            and not (issecretvalue and issecretvalue(callerID))
+            and #listeners < MAX_LISTENERS then
+            listeners[#listeners + 1] = { id = callerID, fn = callback }
+        end
+        return result
+    end
+    ns.wrapped[#ns.wrapped + 1] = "RegisterForDBUpdate"
+end
+
+---------------------------------------------------------------------------
+-- Installation
+---------------------------------------------------------------------------
+function ns.InstallWrappers()
+    if installed then return true end
+    local v = v1()
+    if not v then return false end
+    ns.wrapped, ns.missing = {}, {}
+    wrapLookup(v, "GetAuctionPriceByItemID", "price", false)
+    wrapLookup(v, "GetAuctionPriceByItemLink", "price", true)
+    wrapLookup(v, "GetAuctionAgeByItemID", "age", false)
+    wrapLookup(v, "GetAuctionAgeByItemLink", "age", true)
+    wrapLookup(v, "IsAuctionDataExactByItemID", "exact", false)
+    wrapLookup(v, "IsAuctionDataExactByItemLink", "exact", true)
+    wrapRegister(v)
+    installed = true
+    return true
+end
+
+function ns.IsInstalled() return installed end
+
+local midasHooked = false
+local function onMidasEvent() ns.NotifyListeners() end
+
+function ns.HookMidas()
+    if midasHooked then return true end
+    local api = rawget(_G, "MidasAPI")
+    if type(api) ~= "table" or type(api.RegisterCallback) ~= "function" then return false end
+    for _, event in ipairs({ "READY", "SCAN_COMPLETE", "IMPORT_COMPLETE", "SERVER_PRICES_LOADED" }) do
+        pcall(api.RegisterCallback, event, onMidasEvent)
+    end
+    midasHooked = true
+    return true
+end
+
+function ns.IsMidasHooked() return midasHooked end
+
+-- Auctionator and Midas load before Pactolus (OptionalDeps); the later events are for odd load orders
+ns.InstallWrappers()
+ns.HookMidas()
+
+ns.On("ADDON_LOADED", function(name)
+    if name == "Auctionator" then ns.InstallWrappers() end
+    if name == "Midas" then ns.HookMidas() end
+end)
+ns.On("PLAYER_LOGIN", function()
+    ns.InstallWrappers()
+    ns.HookMidas()
+end)

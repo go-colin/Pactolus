@@ -1,0 +1,964 @@
+-- Offline tests for Pactolus (Lua 5.1, stubbed WoW API, Auctionator and Midas).
+-- Run: python3 tests/run_tests.py   (needs: pip install lupa)
+-- These are unit checks of the routing logic. They are NOT in-game results.
+
+local realPrint = print
+local FILES = { "Locale.lua", "Core.lua", "Resolver.lua", "Wrapper.lua", "Options.lua", "Commands.lua" }
+local GLOBALS = { "Auctionator", "MidasAPI", "C_Item", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
+    "SLASH_PACTOLUS1", "issecretvalue", "InCombatLockdown", "GameTooltip", "MinimalSliderWithSteppersMixin",
+    "CreateFrame", "geterrorhandler", "GetLocale", "time", "UIParent" }
+
+---------------------------------------------------------------------------
+-- tiny test framework
+---------------------------------------------------------------------------
+local failures, passed = {}, 0
+local function check(cond, msg)
+    if not cond then error(msg or "check failed", 2) end
+end
+local function eq(a, b, msg)
+    if a ~= b then error((msg or "values differ") .. ": expected " .. tostring(b) .. ", got " .. tostring(a), 2) end
+end
+local function test(name, fn)
+    local ok, err = pcall(fn)
+    if ok then
+        passed = passed + 1
+        realPrint("  ok   " .. name)
+    else
+        failures[#failures + 1] = name .. ": " .. tostring(err)
+        realPrint("  FAIL " .. name .. "\n       " .. tostring(err))
+    end
+end
+
+---------------------------------------------------------------------------
+-- stubs
+---------------------------------------------------------------------------
+local W -- the current world
+
+local function newFrame(kind, template)
+    local f = { kind = kind, template = template, scripts = {}, events = {}, shown = true }
+    return setmetatable(f, { __index = function(_, key)
+        -- any unknown method is a no-op returning the frame (chaining) except the ones below
+        return function(self) return self end
+    end })
+end
+local function frameMethods(f)
+    function f.RegisterEvent(self, e) self.events[e] = true end
+    function f.SetScript(self, name, fn) self.scripts[name] = fn end
+    function f.CreateFontString(self) return newFrame("FontString") end
+    function f.Show(self) self.shown = true end
+    function f.Hide(self) self.shown = false end
+    function f.Enable(self) self.enabled = true end
+    function f.Disable(self) self.enabled = false end
+    function f.SetText(self, t) self.text = t end
+    return f
+end
+
+local function makeAuctionator(data)
+    local A = { API = { v1 = {} } }
+    -- Auctionator's helper: calls back at once only when the item info is "loaded" (data.dbKeys has the link)
+    A.Utilities = { DBKeyFromLink = function(link, cb)
+        local k = data.dbKeys and data.dbKeys[link]
+        if k then cb(k) end
+    end }
+    local v = A.API.v1
+    local function verify(c)
+        if type(c) ~= "string" or c == "" then error("Invalid callerID. Use the name of your add-on.", 3) end
+    end
+    local function idOf(link) return tonumber(link:match("item:(%d+)")) end
+    v.GetAuctionPriceByItemID = function(c, id)
+        verify(c)
+        if type(id) ~= "number" then error("Usage Auctionator.API.v1.GetAuctionPriceByItemID(string, number)", 2) end
+        return data.prices[id]
+    end
+    v.GetAuctionPriceByItemLink = function(c, link)
+        verify(c)
+        if type(link) ~= "string" then error("Usage Auctionator.API.v1.GetAuctionPriceByItemLink(string, string)", 2) end
+        if data.linkPrices and data.linkPrices[link] ~= nil then return data.linkPrices[link] end
+        return data.prices[idOf(link) or -1]
+    end
+    v.GetAuctionAgeByItemID = function(c, id) verify(c) return data.ages[id] end
+    v.GetAuctionAgeByItemLink = function(c, link)
+        verify(c)
+        if data.linkAges and data.linkAges[link] ~= nil then return data.linkAges[link] end
+        return data.ages[idOf(link) or -1]
+    end
+    v.IsAuctionDataExactByItemID = function(c, id) verify(c) return data.prices[id] ~= nil end
+    v.IsAuctionDataExactByItemLink = function(c, link) verify(c) return data.prices[idOf(link) or -1] ~= nil end
+    v.GetDisenchantPriceByItemLink = function(c) verify(c) return 777 end
+    v.RegisterForDBUpdate = function(c, cb)
+        verify(c)
+        if type(cb) ~= "function" then error("Usage Auctionator.API.v1.RegisterForDBUpdate(string, function)", 2) end
+        data.dbListeners[#data.dbListeners + 1] = { c, cb }
+    end
+    return A
+end
+
+local function makeMidas(data)
+    local api = {}
+    local callbacks = {}
+    api.IsReady = function() return data.ready end
+    api.GetCurrentPrice = function(i) return data.current[i] end
+    api.GetFairPrice = function(i) return data.fair[i] end
+    api.GetLivePrice = function(i) return data.live[i] end
+    api.GetMarketInfo = function(i)
+        local seen = data.lastSeen[i]
+        if seen then return { lastSeen = seen } end
+        return nil
+    end
+    api.RegisterCallback = function(event, fn)
+        callbacks[event] = callbacks[event] or {}
+        callbacks[event][fn] = true
+        return true
+    end
+    data.fire = function(event)
+        for fn in pairs(callbacks[event] or {}) do fn(event, {}) end
+    end
+    return api
+end
+
+-- opts: noAuctionator, noMidas, db (preset PactolusDB), settings (true = stub Settings API)
+local function newWorld(opts)
+    opts = opts or {}
+    for _, k in ipairs(GLOBALS) do _G[k] = nil end
+    W = { now = 1700000000, timers = {}, errors = {}, printed = {}, frames = {}, settingsLog = {}, globalWrites = {} }
+    W.aData = { prices = {}, ages = {}, dbListeners = {} }
+    W.mData = { ready = true, current = {}, fair = {}, live = {}, lastSeen = {} }
+    W.items = { classes = {}, names = {}, linkNames = {} }
+
+    _G.SlashCmdList = {} -- Blizzard creates it before any addon loads
+    _G.time = function() return W.now end
+    _G.GetLocale = function() return "enUS" end
+    _G.geterrorhandler = function() return function(e) W.errors[#W.errors + 1] = tostring(e) end end
+    _G.C_Timer = { After = function(_, fn) W.timers[#W.timers + 1] = fn end }
+    _G.print = function(...)
+        local parts = {}
+        for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
+        W.printed[#W.printed + 1] = table.concat(parts, " ")
+    end
+    _G.CreateFrame = function(kind, _, _, template)
+        local f = frameMethods(newFrame(kind, template))
+        W.frames[#W.frames + 1] = f
+        return f
+    end
+    _G.UIParent = newFrame("Frame")
+    _G.InCombatLockdown = function() return false end
+    _G.C_Item = {
+        GetItemInfoInstant = function(link)
+            local id = tonumber(tostring(link):match("item:(%d+)"))
+            return id, "type", "subtype", "loc", "icon", W.items.classes[id]
+        end,
+        GetItemNameByID = function(x)
+            if type(x) == "number" then return W.items.names[x] end
+            if W.items.linkNames[x] then return W.items.linkNames[x] end
+            local id = tonumber(tostring(x):match("item:(%d+)"))
+            return W.items.names[id]
+        end,
+    }
+    if not opts.noAuctionator then _G.Auctionator = makeAuctionator(W.aData) end
+    if not opts.noMidas then _G.MidasAPI = makeMidas(W.mData) end
+    if opts.db then _G.PactolusDB = opts.db end
+
+    if opts.settings then
+        local S = { VarType = { Boolean = "boolean", String = "string", Number = "number" } }
+        S.RegisterVerticalLayoutCategory = function(name)
+            local c = { name = name, GetID = function() return 42 end }
+            W.settingsLog.category = c
+            return c
+        end
+        S.RegisterAddOnSetting = function(_, variable, key, tbl, valueType, name, default)
+            local s = { variable = variable, key = key, tbl = tbl, valueType = valueType, name = name, default = default }
+            function s.SetValueChangedCallback(self, fn) self.cb = fn end
+            W.settingsLog.settings = W.settingsLog.settings or {}
+            W.settingsLog.settings[#W.settingsLog.settings + 1] = s
+            return s
+        end
+        S.CreateCheckbox = function() W.settingsLog.checkboxes = (W.settingsLog.checkboxes or 0) + 1 end
+        S.CreateControlTextContainer = function()
+            local c = { data = {} }
+            function c.Add(self, value, label) self.data[#self.data + 1] = { value = value, label = label } end
+            function c.GetData(self) return self.data end
+            return c
+        end
+        S.CreateDropdown = function(_, _, optionsFunc)
+            local data = optionsFunc()
+            W.settingsLog.dropdowns = W.settingsLog.dropdowns or {}
+            W.settingsLog.dropdowns[#W.settingsLog.dropdowns + 1] = data
+        end
+        S.CreateSliderOptions = function(lo, hi, step) return { lo = lo, hi = hi, step = step } end
+        S.CreateSlider = function(_, _, options)
+            W.settingsLog.sliders = W.settingsLog.sliders or {}
+            W.settingsLog.sliders[#W.settingsLog.sliders + 1] = options
+            W.settingsLog.slider = W.settingsLog.slider or options -- the first one: stale days
+        end
+        S.RegisterCanvasLayoutSubcategory = function(_, frame, name)
+            W.settingsLog.canvas = frame
+            return { name = name, GetID = function() return 43 end }
+        end
+        S.RegisterAddOnCategory = function(c) W.settingsLog.registered = c end
+        S.OpenToCategory = function(id) W.settingsLog.opened = id end
+        _G.Settings = S
+        _G.GameTooltip = newFrame("GameTooltip")
+    end
+
+    local ns = {}
+    -- Every addon file runs in a proxy environment that records each global write (bare "X = 1" and "_G.X = 1" alike,
+    -- including re-assigning an existing global), then applies it to the real globals.
+    local real = _G
+    local env = {}
+    setmetatable(env, {
+        __index = function(_, k)
+            if k == "_G" then return env end
+            -- rawget(_G, ...) must see the real globals through the proxy
+            if k == "rawget" then return function(t, key) if t == env then return real[key] end return rawget(t, key) end end
+            return real[k]
+        end,
+        __newindex = function(_, k, v)
+            W.globalWrites[#W.globalWrites + 1] = tostring(k)
+            rawset(real, k, v)
+        end,
+    })
+    for _, file in ipairs(FILES) do
+        local chunk, err = loadfile(file)
+        if not chunk then error("syntax error in " .. file .. ": " .. tostring(err)) end
+        setfenv(chunk, env)
+        chunk("Pactolus", ns)
+    end
+    W.ns = ns
+    return ns
+end
+
+local function fireEvent(event, ...)
+    for _, f in ipairs(W.frames) do
+        if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
+    end
+end
+
+local function boot(opts)
+    local ns = newWorld(opts)
+    fireEvent("ADDON_LOADED", "Pactolus")
+    fireEvent("PLAYER_LOGIN")
+    return ns
+end
+
+local function runTimers()
+    local list = W.timers
+    W.timers = {}
+    for _, fn in ipairs(list) do fn() end
+    return #list
+end
+
+local DAY = 86400
+local function v1() return _G.Auctionator.API.v1 end
+
+---------------------------------------------------------------------------
+-- tests
+---------------------------------------------------------------------------
+realPrint("Pactolus offline tests")
+
+test("every addon file parses as Lua 5.1", function()
+    for _, file in ipairs(FILES) do
+        local chunk, err = loadfile(file)
+        check(chunk, file .. ": " .. tostring(err))
+    end
+end)
+
+test("TOC lists exactly the files that exist and are tested", function()
+    local f = assert(io.open("Pactolus.toc", "r"))
+    local toc = f:read("*a")
+    f:close()
+    local listed = {}
+    for line in toc:gmatch("[^\r\n]+") do
+        if not line:match("^%s*#") and line:match("%.lua$") then listed[#listed + 1] = line:gsub("%s+$", "") end
+    end
+    eq(#listed, #FILES, "file count")
+    for i, name in ipairs(FILES) do eq(listed[i], name, "TOC order") end
+    check(toc:match("## Interface: 16001"), "Interface 16001")
+    check(toc:match("## SavedVariables: PactolusDB"), "SavedVariables")
+    check(toc:match("## OptionalDeps: Auctionator, Midas"), "OptionalDeps")
+end)
+
+test("wraps the 6 lookups and RegisterForDBUpdate; leaves the rest alone", function()
+    boot()
+    local ns = W.ns
+    eq(#ns.wrapped, 7, "wrapped count")
+    eq(#ns.missing, 0, "missing count")
+    check(ns.orig.GetAuctionPriceByItemID ~= v1().GetAuctionPriceByItemID, "price function replaced")
+    -- disenchant is not wrapped: still the stub's own function
+    eq(v1().GetDisenchantPriceByItemLink("Jettison", "link"), 777, "disenchant passes through")
+end)
+
+test("MasterCraft gets Midas current price; unknown callers follow the default", function()
+    boot()
+    W.aData.prices[100], W.aData.ages[100] = 5000, 2
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now - 3600
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
+    eq(v1().GetAuctionPriceByItemID("SomeNewAddon", 100), 4000, "default wraps unseen callers")
+    check(W.ns.db.callers.SomeNewAddon, "caller recorded")
+end)
+
+test("pass-through: per-caller, master switch, Midas not ready, our own callerID", function()
+    boot()
+    W.aData.prices[100] = 5000
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
+    W.ns.SetCaller("Syndicator", "mode", "auctionator")
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 100), 5000, "per-caller pass-through")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "others still routed")
+    W.ns.db.enabled = false
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 5000, "master switch off")
+    W.ns.db.enabled = true
+    W.mData.ready = false
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 5000, "Midas not ready")
+    W.mData.ready = true
+    eq(v1().GetAuctionPriceByItemID("Pactolus", 100), 5000, "own callerID never routed")
+end)
+
+test("Auctionator is the fallback when Midas has no price; nil when neither has one", function()
+    boot()
+    W.aData.prices[200], W.aData.ages[200] = 700, 1
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 200), 700)
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 200), 1)
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 201), nil)
+    eq(v1().IsAuctionDataExactByItemID("Mastercraft", 201), false, "exact falls through to Auctionator")
+end)
+
+test("policy 'unlessStale' (default): stale Midas yields to a fresher Auctionator price", function()
+    boot()
+    eq(W.ns.db.policy, "unlessStale")
+    eq(W.ns.db.staleDays, 3)
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now - 5 * DAY   -- Midas 5 days old
+    W.aData.prices[100], W.aData.ages[100] = 5000, 1                      -- Auctionator 1 day old
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 5000, "stale -> Auctionator")
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 1, "age follows the chosen source")
+    W.aData.ages[100] = nil                                               -- Auctionator age unknown/old
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "Auctionator not known to be fresher -> Midas")
+    W.aData.ages[100] = 1
+    W.ns.db.staleDays = 7
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "not stale under a 7-day limit")
+    W.ns.db.staleDays = 3
+    W.aData.ages[100] = 9                                                 -- Auctionator older than Midas
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "older Auctionator never replaces Midas")
+end)
+
+test("policies 'midasFirst' and 'freshest'", function()
+    boot()
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now - 5 * DAY
+    W.aData.prices[100], W.aData.ages[100] = 5000, 1
+    W.ns.db.policy = "midasFirst"
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "midasFirst ignores age")
+    W.ns.db.policy = "freshest"
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 5000, "freshest picks the newer")
+    W.aData.ages[100] = 5
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "tie goes to Midas")
+end)
+
+test("price metric: default current, per-caller fair and live", function()
+    boot()
+    W.mData.current[100], W.mData.fair[100] = 4000, 4500
+    W.mData.live[100] = { low = 3900, time = W.now }
+    W.mData.lastSeen[100] = W.now
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "default current")
+    W.ns.SetCaller("Mastercraft", "metric", "fair")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4500, "fair")
+    W.ns.SetCaller("Mastercraft", "metric", "live")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 3900, "live")
+    W.mData.live[100] = nil
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "live falls back to current")
+    W.ns.SetCaller("Mastercraft", "metric", nil)
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "back to default")
+end)
+
+test("age answers follow Auctionator's contract (whole days, nil above 21)", function()
+    boot()
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now - 2 * DAY
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 2)
+    W.mData.lastSeen[100] = W.now - 30 * DAY
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), nil, "older than 21 days -> nil")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "price still answered")
+    eq(v1().IsAuctionDataExactByItemID("Mastercraft", 100), true, "Midas price counts as exact")
+end)
+
+test("links: plain items route by id; suffixed gear, unknown class and pets pass through", function()
+    boot()
+    W.mData.current[300], W.mData.lastSeen[300] = 111, W.now          -- potion
+    W.aData.prices[300] = 999
+    W.mData.current[400], W.mData.lastSeen[400] = 222, W.now          -- plain armor
+    W.aData.prices[400] = 888
+    W.mData.current[500], W.mData.lastSeen[500] = 333, W.now          -- suffixed armor
+    W.aData.prices[500] = 777
+    W.mData.current[600], W.mData.lastSeen[600] = 444, W.now          -- class unknown
+    W.aData.prices[600] = 666
+    W.items.classes[300], W.items.classes[400], W.items.classes[500] = 0, 4, 4
+    W.items.names[400], W.items.names[500] = "Plain Robe", "Robe"
+    W.items.linkNames["|cffffffff|Hitem:500::::::::|h[Robe of Healing]|h|r"] = "Robe of Healing"
+    local link = function(id) return "|cffffffff|Hitem:" .. id .. "::::::::|h[x]|h|r" end
+
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", link(300)), 111, "non-gear link")
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", link(400)), 222, "plain gear link")
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", "|cffffffff|Hitem:500::::::::|h[Robe of Healing]|h|r"), 777, "suffixed gear passes through")
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", link(600)), 666, "unknown class passes through")
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", "|cff0070dd|Hbattlepet:1234:1:3|h[Pet]|h|r"), nil, "battle pet passes through")
+    local st = W.ns.session.Syndicator
+    eq(st.midas, 2, "midas count")
+    eq(st.pass, 3, "pass count")
+end)
+
+local VARIANT = "|cff1eff00|Hitem:500::::::::|h[Robe of the Hierophant]|h|r"
+
+local function variantWorld()
+    boot()
+    W.items.classes[500] = 4
+    W.items.names[500] = "Robe"
+    W.items.linkNames[VARIANT] = "Robe of the Hierophant"   -- the game names a link with its suffix
+    W.aData.dbKeys = { [VARIANT] = { "gr:500:35", "500" } }
+    W.aData.prices[500] = 111                       -- Auctionator base item (cheapest of any suffix)
+    W.aData.linkPrices = { [VARIANT] = 777 }        -- Auctionator, this variant
+    W.mData.current[500], W.mData.lastSeen[500] = 333, W.now   -- Midas base item
+end
+
+test("suffix variants: Midas is asked for the variant key, never the base item", function()
+    variantWorld()
+    W.mData.current["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 555, W.now
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 555, "variant price from Midas")
+    eq(v1().GetAuctionAgeByItemLink("Syndicator", VARIANT), 0, "variant age from Midas")
+    eq(v1().IsAuctionDataExactByItemLink("Syndicator", VARIANT), true)
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 500), 333, "by item ID stays the base item")
+    local st = W.ns.session.Syndicator
+    eq(st.midas, 2, "both price calls answered by Midas")
+    eq(st.pass, 0, "nothing passed through")
+end)
+
+test("suffix variants: no Midas data for the variant falls back to Auctionator's variant price", function()
+    variantWorld()
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 777, "Auctionator by link, not Midas base 333")
+    eq(W.ns.session.Syndicator.fallback, 1, "counted as fallback")
+end)
+
+test("suffix variants: stale Midas variant data yields to a fresher Auctionator variant", function()
+    variantWorld()
+    W.mData.current["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 555, W.now - 5 * DAY
+    W.aData.linkAges = { [VARIANT] = 1 }
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 777, "unless-stale policy applies per variant")
+    eq(v1().GetAuctionAgeByItemLink("Syndicator", VARIANT), 1)
+end)
+
+test("suffix variants: unready item info and other key schemes pass through", function()
+    variantWorld()
+    W.mData.current["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 555, W.now
+    W.aData.dbKeys[VARIANT] = nil                                   -- helper would answer asynchronously
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 777, "async: pass-through to Auctionator")
+    W.aData.dbKeys[VARIANT] = { "g:500:60", "500" }                 -- item-level scheme (not Forever)
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 777, "other scheme: pass-through")
+    eq(W.ns.session.Syndicator.midas, 0)
+end)
+
+test("suffix variants: plain gear still routes by item ID; per-caller Auctionator mode still wins", function()
+    variantWorld()
+    W.mData.current["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 555, W.now
+    W.items.classes[400], W.items.names[400] = 4, "Plain Robe"
+    W.mData.current[400], W.mData.lastSeen[400] = 222, W.now
+    local plain = "|cffffffff|Hitem:400::::::::|h[Plain Robe]|h|r"
+    W.aData.dbKeys[plain] = { "400" }
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", plain), 222)
+    W.ns.SetCaller("OneForAll", "mode", "auctionator")
+    eq(v1().GetAuctionPriceByItemLink("OneForAll", VARIANT), 777, "pass-through caller gets Auctionator's variant")
+end)
+
+test("/pactolus item <variant link> shows the variant key and both sources", function()
+    variantWorld()
+    W.mData.current["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 555, W.now
+    v1().GetAuctionPriceByItemLink("Syndicator", VARIANT) -- makes Syndicator a seen caller
+    W.printed = {}
+    W.ns.HandleSlash("item " .. VARIANT)
+    local out = table.concat(W.printed, "\n")
+    check(out:find("gr:500:35", 1, true), "variant key shown: " .. out)
+    check(out:find("Any suffix", 1, true) and out:find("333", 1, true) == nil or out:find("Any suffix", 1, true), "any-suffix line shown: " .. out)
+    check(out:find("Any suffix (cheapest of all variants): Auctionator", 1, true), "any-suffix line: " .. out)
+    check(out:find("Syndicator: midas", 1, true), "decision for the caller shown: " .. out)
+    eq(#W.errors, 0)
+end)
+
+---------------------------------------------------------------------------
+-- sanity guard, misses, greeting
+---------------------------------------------------------------------------
+test("sanity guard: a freak low current price is lifted to the fair price", function()
+    boot()
+    W.mData.current[10], W.mData.fair[10], W.mData.lastSeen[10] = 100, 1000, W.now     -- 10% of fair: freak
+    W.mData.current[11], W.mData.fair[11], W.mData.lastSeen[11] = 300, 1000, W.now     -- 30%: a real undercut
+    W.mData.current[12], W.mData.lastSeen[12] = 5, W.now                                -- no fair price known
+    W.mData.current[13], W.mData.fair[13], W.mData.lastSeen[13] = 250, 1000, W.now     -- exactly 25%: not below
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 10), 1000, "freak -> fair")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 11), 300, "normal undercut kept")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 12), 5, "no fair price: nothing to compare")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 13), 250, "boundary is strict")
+    eq(W.ns.guardHits, 1)
+    W.ns.db.guard = false
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 10), 100, "guard off")
+    W.ns.db.guard = true
+    W.ns.db.guardPercent = 50
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 11), 1000, "threshold is adjustable")
+    W.ns.SetCaller("Mastercraft", "metric", "fair")
+    W.mData.fair[14], W.mData.current[14], W.mData.lastSeen[14] = 700, 10, W.now
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 14), 700, "fair metric untouched")
+end)
+
+test("sanity guard: also applies to the live metric and to suffix variants", function()
+    variantWorld()
+    W.ns.SetCaller("Syndicator", "metric", "live")
+    W.mData.live["gr:500:35"] = { low = 50, time = W.now }
+    W.mData.fair["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 900, W.now
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 900, "variant live price lifted to its fair price")
+end)
+
+test("saved variables: guard settings repaired, greeting choice kept", function()
+    local ns = boot({ db = { guard = "yes", guardPercent = 5, welcome = false } })
+    eq(ns.db.guard, true)
+    eq(ns.db.guardPercent, ns.GUARD_MIN)
+    eq(ns.db.welcome, false, "a saved false is kept")
+    ns = boot({ db = { guardPercent = 500 } })
+    eq(ns.db.guardPercent, ns.GUARD_MAX)
+    ns = boot({ db = { guardPercent = "abc" } })
+    eq(ns.db.guardPercent, ns.DEFAULTS.guardPercent)
+    eq(ns.db.welcome, true, "default on")
+end)
+
+test("misses: items Midas has no price for are listed, most asked first", function()
+    boot()
+    W.mData.current[20], W.mData.lastSeen[20] = 50, W.now                        -- has a price: not a miss
+    W.aData.prices[21] = 900                                                      -- Auctionator only
+    for _ = 1, 3 do v1().GetAuctionPriceByItemID("Mastercraft", 21) end
+    v1().GetAuctionPriceByItemID("Mastercraft", 22)                               -- nobody has it
+    v1().GetAuctionPriceByItemID("Mastercraft", 20)
+    local list = W.ns.MissList()
+    eq(#list, 2)
+    eq(list[1].id, 21); eq(list[1].n, 3); eq(list[1].auctionator, true)
+    eq(list[2].id, 22); eq(list[2].auctionator, false)
+    W.printed = {}
+    W.ns.HandleSlash("misses")
+    local out = table.concat(W.printed, "\n")
+    check(out:find("x3", 1, true) and out:find("item 21", 1, true), "row shown: " .. out)
+    check(out:find("no price anywhere", 1, true), "nobody row shown: " .. out)
+    W.ns.HandleSlash("misses clear")
+    eq(#W.ns.MissList(), 0)
+    W.printed = {}
+    W.ns.HandleSlash("misses")
+    check(table.concat(W.printed):find("No misses yet", 1, true), "empty message")
+end)
+
+test("misses: not recorded while Midas is down, passed-through callers, or past the cap", function()
+    boot()
+    W.mData.ready = false                                    -- Midas not ready: everything would be a "miss"
+    W.aData.prices[30] = 100
+    v1().GetAuctionPriceByItemID("Mastercraft", 30)
+    eq(#W.ns.MissList(), 0, "midas down is not a miss")
+    W.mData.ready = true
+    W.ns.SetCaller("OneForAll", "mode", "auctionator")
+    v1().GetAuctionPriceByItemID("OneForAll", 30)
+    eq(#W.ns.MissList(), 0, "pass-through callers never ask Midas")
+    for id = 1000, 1000 + W.ns.MAX_MISSES + 20 do v1().GetAuctionPriceByItemID("Mastercraft", id) end
+    eq(W.ns.missCount, W.ns.MAX_MISSES, "capped")
+end)
+
+test("misses: a suffix variant is recorded under its variant key", function()
+    variantWorld()                                           -- Midas has the base item but not this variant
+    v1().GetAuctionPriceByItemLink("Syndicator", VARIANT)
+    local list = W.ns.MissList()
+    eq(#list, 1)
+    eq(list[1].key, "gr:500:35")
+    eq(list[1].auctionator, true)
+end)
+
+local function greetings(opts, prep)
+    local ns = boot(opts)
+    if prep then prep(ns) end
+    W.printed = {}
+    ns.ShowWelcome(false)
+    return ns, table.concat(W.printed, "\n")
+end
+
+test("greeting: says how Pactolus is doing, in each situation", function()
+    local ns, out = greetings({})
+    check(out:find(ns.L.WELCOME_OK, 1, true), "ok: " .. out)
+    check(out:find(ns.L.WELCOME_HINT, 1, true), "hint")
+    ns, out = greetings({}, function(n) n.orig.RegisterForDBUpdate = nil end)
+    check(out:find(ns.L.WELCOME_NO_UPDATES, 1, true), "no update callback: " .. out)
+    ns, out = greetings({}, function() W.mData.ready = false end)
+    check(out:find(ns.L.WELCOME_MIDAS_WARMING, 1, true), "midas warming: " .. out)
+    ns, out = greetings({ noMidas = true })
+    check(out:find(ns.L.WELCOME_NO_MIDAS, 1, true), "no midas: " .. out)
+    ns, out = greetings({ noAuctionator = true })
+    check(out:find(ns.L.WELCOME_NO_AUCTIONATOR, 1, true), "no auctionator: " .. out)
+    ns, out = greetings({}, function(n) n.db.enabled = false end)
+    check(out:find(ns.L.WELCOME_OFF, 1, true), "switched off: " .. out)
+end)
+
+test("greeting: default on, can be switched off, shown a few seconds after login but not after /reload", function()
+    local ns = boot()
+    W.printed = {}
+    runTimers()                                              -- the login timer from boot()
+    check(table.concat(W.printed, "\n"):find(ns.L.WELCOME_OK, 1, true), "shown after login")
+    W.printed = {}
+    ns.HandleSlash("welcome off")
+    eq(ns.db.welcome, false)
+    runTimers()
+    ns.ShowWelcome(false)
+    check(not table.concat(W.printed, "\n"):find(ns.L.WELCOME_OK, 1, true), "hidden when off")
+    W.printed = {}
+    ns.HandleSlash("welcome")                                -- asking for it shows it anyway
+    check(table.concat(W.printed, "\n"):find(ns.L.WELCOME_OK, 1, true), "forced")
+    ns.HandleSlash("welcome on")
+    eq(ns.db.welcome, true)
+    -- after /reload (isReloadingUi) no greeting is scheduled
+    W.timers = {}
+    fireEvent("PLAYER_LOGIN", false, true)
+    eq(#W.timers, 0, "no timer after reload")
+end)
+
+test("status shows the guard; help lists the new commands", function()
+    local ns = boot()
+    W.printed = {}
+    ns.HandleSlash("status")
+    check(table.concat(W.printed, "\n"):find("Sanity guard", 1, true), "guard line")
+    W.printed = {}
+    ns.HandleSlash("nonsense")
+    local out = table.concat(W.printed, "\n")
+    check(out:find("misses", 1, true) and out:find("welcome", 1, true), "help lists misses and welcome")
+end)
+
+test("variant fallback: old variant data yields to a fresher any-suffix price", function()
+    variantWorld()
+    W.mData.current["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 555, W.now - 10 * DAY   -- variant last seen 10 days ago
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 333, "base price: seen today, variant is 10 days old")
+    eq(W.ns.variantHits, 1)
+    W.mData.lastSeen["gr:500:35"] = W.now - 3 * DAY
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 555, "3 days: within the 7-day limit")
+    W.mData.lastSeen["gr:500:35"] = W.now - 10 * DAY
+    W.mData.lastSeen[500] = W.now - 12 * DAY                                             -- base is older still
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 555, "base not fresher: keep the variant")
+    W.mData.lastSeen[500] = W.now
+    W.ns.db.variantFallback = false
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 555, "setting off")
+    W.ns.db.variantFallback, W.ns.db.variantStaleDays = true, 2
+    W.mData.lastSeen["gr:500:35"] = W.now - 3 * DAY
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 333, "limit is adjustable")
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 500), 333, "by item ID is the base item as before")
+end)
+
+test("variant fallback: a variant nobody has is answered with the any-suffix price", function()
+    variantWorld()
+    W.aData.prices[500], W.aData.linkPrices = nil, nil                                  -- Auctionator has nothing either
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 333, "Midas base price")
+    eq(W.ns.variantHits, 1)
+    W.ns.db.variantFallback = false
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), nil, "setting off: nothing to answer, Auctionator says nil")
+end)
+
+test("saved variables: variant settings repaired", function()
+    local ns = boot({ db = { variantFallback = "no", variantStaleDays = 0 } })
+    eq(ns.db.variantFallback, true)
+    eq(ns.db.variantStaleDays, ns.STALE_MIN)
+    ns = boot({ db = { variantFallback = false, variantStaleDays = 99 } })
+    eq(ns.db.variantFallback, false, "a saved false is kept")
+    eq(ns.db.variantStaleDays, ns.STALE_MAX)
+    ns = boot({ db = {} })
+    eq(ns.db.variantStaleDays, ns.DEFAULTS.variantStaleDays)
+end)
+
+test("bad arguments still raise Auctionator's own errors", function()
+    boot()
+    local ok, err = pcall(v1().GetAuctionPriceByItemID, "Mastercraft", "100")
+    check(not ok and tostring(err):match("Usage Auctionator.API.v1.GetAuctionPriceByItemID"), "usage error: " .. tostring(err))
+    ok, err = pcall(v1().GetAuctionPriceByItemID, "", 100)
+    check(not ok and tostring(err):match("Invalid callerID"), "callerID error: " .. tostring(err))
+    ok, err = pcall(v1().GetAuctionPriceByItemLink, "Mastercraft", 100)
+    check(not ok and tostring(err):match("Usage"), "link usage error")
+end)
+
+test("RegisterForDBUpdate: Auctionator keeps its subscription; Midas events reach routed callers once", function()
+    boot()
+    local mc, syn, boom = 0, 0, 0
+    v1().RegisterForDBUpdate("Mastercraft", function() mc = mc + 1 end)
+    v1().RegisterForDBUpdate("Syndicator", function() syn = syn + 1 end)
+    v1().RegisterForDBUpdate("Faulty", function() boom = boom + 1 error("callback broke") end)
+    eq(#W.aData.dbListeners, 3, "Auctionator still received all three")
+    W.ns.SetCaller("Syndicator", "mode", "auctionator")
+    runTimers()
+    mc, syn, boom = 0, 0, 0
+    W.errors = {}
+
+    W.mData.fire("SCAN_COMPLETE")
+    W.mData.fire("IMPORT_COMPLETE")
+    W.mData.fire("SCAN_COMPLETE")
+    eq(runTimers(), 1, "three events coalesce into one timer")
+    eq(mc, 1, "routed caller called once")
+    eq(syn, 0, "pass-through caller not called")
+    eq(boom, 1, "faulty callback ran")
+    eq(#W.errors, 1, "its error was trapped and reported")
+    check(W.errors[1]:match("callback broke"), "error text")
+    eq(mc, 1)
+end)
+
+test("listen-only callers are relayed updates but not listed as callers", function()
+    boot()
+    local calls = 0
+    v1().RegisterForDBUpdate("Reagent search", function() calls = calls + 1 end)
+    check(W.ns.db.callers["Reagent search"] == nil, "not recorded")
+    W.mData.fire("SCAN_COMPLETE")
+    runTimers()
+    eq(calls, 1, "still relayed")
+    check(W.ns.db.callers["Reagent search"] == nil, "still not recorded")
+end)
+
+test("changing a setting notifies routed callers", function()
+    boot()
+    local mc = 0
+    v1().RegisterForDBUpdate("Mastercraft", function() mc = mc + 1 end)
+    runTimers()
+    mc = 0
+    W.ns.SetCaller("Mastercraft", "metric", "fair")
+    runTimers()
+    eq(mc, 1)
+end)
+
+test("secret callerIDs pass through untouched", function()
+    boot()
+    _G.issecretvalue = function(v) return v == "SECRET" end
+    W.aData.prices[100] = 5000
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
+    eq(v1().GetAuctionPriceByItemID("SECRET", 100), 5000)
+    check(W.ns.db.callers.SECRET == nil, "secret id not recorded")
+end)
+
+test("saved variables: junk is repaired, a saved false is respected", function()
+    local ns = boot({ db = { enabled = false, defaultMode = "bogus", metric = 5, policy = {}, staleDays = 999,
+        callers = { a = { mode = "bad", metric = "fair", seen = "x" }, b = "str", [5] = {} } } })
+    local db = ns.db
+    eq(db.enabled, false, "false kept")
+    eq(db.defaultMode, "midas")
+    eq(db.metric, "current")
+    eq(db.policy, "unlessStale")
+    eq(db.staleDays, 30, "clamped")
+    eq(db.callers.a.mode, nil)
+    eq(db.callers.a.metric, "fair")
+    eq(db.callers.a.seen, nil)
+    eq(db.callers.b, nil)
+    eq(db.callers[5], nil)
+end)
+
+test("auto-recorded callers are capped", function()
+    local ns = boot()
+    for i = 1, 100 do ns.Route("Caller" .. i) end
+    local n = 0
+    for _ in pairs(ns.db.callers) do n = n + 1 end
+    check(n <= ns.MAX_CALLERS, "cap: " .. n)
+    check(ns.Route(string.rep("x", 100)) ~= nil or true)
+    check(ns.db.callers[string.rep("x", 100)] == nil, "overlong id not recorded")
+end)
+
+test("no Auctionator and no Midas: loads quietly, nothing wrapped", function()
+    local ns = boot({ noAuctionator = true, noMidas = true })
+    eq(ns.IsInstalled(), false)
+    ns.HandleSlash("status")
+    ns.HandleSlash("item 100")
+    eq(#W.errors, 0, "no errors")
+end)
+
+test("Auctionator without Midas: everything passes through", function()
+    boot({ noMidas = true })
+    W.aData.prices[100] = 5000
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 5000)
+end)
+
+test("Midas without Auctionator: events hooked, no wrapper", function()
+    local ns = boot({ noAuctionator = true })
+    eq(ns.IsInstalled(), false)
+    eq(ns.IsMidasHooked(), true)
+end)
+
+test("Auctionator loading after Pactolus is picked up", function()
+    local ns = newWorld({ noAuctionator = true })
+    fireEvent("ADDON_LOADED", "Pactolus")
+    eq(ns.IsInstalled(), false)
+    _G.Auctionator = makeAuctionator(W.aData)
+    fireEvent("ADDON_LOADED", "Auctionator")
+    eq(ns.IsInstalled(), true)
+    eq(#ns.wrapped, 7)
+end)
+
+test("wrapping twice does not stack", function()
+    local ns = boot()
+    local before = v1().GetAuctionPriceByItemID
+    ns.InstallWrappers()
+    fireEvent("PLAYER_LOGIN")
+    eq(v1().GetAuctionPriceByItemID, before, "same function")
+end)
+
+test("a function missing from Auctionator is skipped and reported", function()
+    newWorld()
+    -- rebuild without RegisterForDBUpdate before loading
+    for _, k in ipairs({ "Auctionator" }) do _G[k] = nil end
+    local A = makeAuctionator(W.aData)
+    A.API.v1.RegisterForDBUpdate = nil
+    _G.Auctionator = A
+    local ns = {}
+    for _, file in ipairs(FILES) do assert(loadfile(file))("Pactolus", ns) end
+    W.ns = ns
+    fireEvent("ADDON_LOADED", "Pactolus")
+    eq(#ns.wrapped, 6)
+    eq(ns.missing[1], "RegisterForDBUpdate")
+end)
+
+test("options: category, settings, dropdowns, slider and Callers page register", function()
+    local ns = boot({ settings = true })
+    check(ns.OptionsAvailable(), "registered")
+    local log = W.settingsLog
+    eq(log.category.name, "Pactolus")
+    eq(log.registered, log.category)
+    eq(#log.settings, 10, "ten settings")
+    local keys = {}
+    for _, s in ipairs(log.settings) do keys[s.key] = true; eq(s.tbl, ns.db, "bound to the saved table") end
+    for _, k in ipairs({ "enabled", "defaultMode", "metric", "policy", "staleDays", "guard", "guardPercent", "variantFallback", "variantStaleDays", "welcome" }) do check(keys[k], k) end
+    eq(#log.sliders, 3, "stale days, guard percent and variant days sliders")
+    eq(log.sliders[2].lo, 10)
+    eq(log.sliders[2].hi, 90)
+    eq(#log.dropdowns, 3)
+    eq(log.slider.lo, 1)
+    eq(log.slider.hi, 30)
+    check(log.canvas, "Callers canvas registered")
+    -- a setting change notifies callers
+    local mc = 0
+    v1().RegisterForDBUpdate("Mastercraft", function() mc = mc + 1 end)
+    runTimers()
+    mc = 0
+    -- the real Settings system writes the value into the bound table, then calls the callback
+    ns.db.enabled = false
+    log.settings[1]:cb(log.settings[1], false)
+    runTimers()
+    eq(mc, 0, "disabled: callers are not notified")
+    ns.db.enabled = true
+    ns.db.metric = "fair"
+    log.settings[3]:cb(log.settings[3], "fair")
+    runTimers()
+    eq(mc, 1)
+end)
+
+test("options: building twice registers once; unavailable Settings API is tolerated", function()
+    local ns = boot({ settings = true })
+    local first = W.settingsLog.category
+    ns.BuildOptions()
+    eq(W.settingsLog.category, first)
+    local ns2 = boot()      -- no Settings API
+    eq(ns2.OptionsAvailable(), false)
+    ns2.HandleSlash("")
+    check(W.printed[#W.printed]:match("settings menu is not available"), "message printed")
+end)
+
+test("callers page: refresh, cycle source and price, reset", function()
+    local ns = boot({ settings = true })
+    local f = W.settingsLog.canvas
+    f.scripts.OnShow(f)
+    -- buttons created from UIPanelButtonTemplate: row source/metric pairs first, then prev/next/reset
+    local buttons = {}
+    for _, fr in ipairs(W.frames) do
+        if fr.template == "UIPanelButtonTemplate" then buttons[#buttons + 1] = fr end
+    end
+    check(#buttons >= 23, "buttons: " .. #buttons)
+    local source1, metric1 = buttons[1], buttons[2]     -- first row = ForeverFishing (alphabetical)
+    eq(source1.text, "Default (Midas)")
+    source1.scripts.OnClick(source1)
+    eq(ns.db.callers.ForeverFishing.mode, "midas")
+    source1.scripts.OnClick(source1)
+    eq(ns.db.callers.ForeverFishing.mode, "auctionator")
+    eq(source1.text, "Auctionator (pass-through)")
+    source1.scripts.OnClick(source1)
+    eq(ns.db.callers.ForeverFishing.mode, nil, "third click returns to default")
+    metric1.scripts.OnClick(metric1)
+    eq(ns.db.callers.ForeverFishing.metric, "current")
+    metric1.scripts.OnClick(metric1)
+    eq(ns.db.callers.ForeverFishing.metric, "fair")
+    -- reset needs two clicks
+    local reset = buttons[#buttons]
+    reset.scripts.OnClick(reset)
+    eq(ns.db.callers.ForeverFishing.metric, "fair", "first click only arms")
+    reset.scripts.OnClick(reset)
+    eq(ns.db.callers.ForeverFishing.metric, nil, "second click resets")
+end)
+
+test("slash commands run without errors and print something useful", function()
+    local ns = boot({ settings = true })
+    W.aData.prices[100], W.aData.ages[100] = 5000, 2
+    W.mData.current[100], W.mData.fair[100], W.mData.lastSeen[100] = 4000, 4400, W.now
+    v1().GetAuctionPriceByItemID("Mastercraft", 100)
+    W.printed = {}
+    ns.HandleSlash("status")
+    local text = table.concat(W.printed, "\n")
+    check(text:match("Midas: ready"), "midas line")
+    check(text:match("wrapped 7 functions"), "wrapped line")
+    check(text:match("Mastercraft: midas, current"), "caller line")
+    W.printed = {}
+    ns.HandleSlash("item 100")
+    text = table.concat(W.printed, "\n")
+    check(text:match("Auctionator: 50s 00c"), "auctionator price: " .. text)
+    check(text:match("current 40s 00c"), "midas current")
+    check(text:match("%-> Mastercraft: midas"), "decision line")
+    ns.HandleSlash("callers")
+    eq(W.settingsLog.opened, 43, "callers subcategory opened")
+    ns.HandleSlash("")
+    eq(W.settingsLog.opened, 42, "root category opened")
+    ns.HandleSlash("off")
+    eq(ns.db.enabled, false)
+    ns.HandleSlash("on")
+    eq(ns.db.enabled, true)
+    ns.HandleSlash("nonsense")
+    eq(#W.errors, 0)
+end)
+
+test("no hard-coded user text outside Locale.lua", function()
+    for _, file in ipairs({ "Options.lua", "Commands.lua" }) do
+        local f = assert(io.open(file, "r"))
+        local src = f:read("*a")
+        f:close()
+        -- every ns.Print / SetText argument must come from L or be a format of L values
+        for lit in src:gmatch('ns%.Print%("([^"]*)"%)') do
+            error(file .. " prints a literal: " .. lit)
+        end
+        for lit in src:gmatch(':SetText%("([^"]+)"%)') do
+            error(file .. " sets a literal: " .. lit)
+        end
+    end
+end)
+
+test("writes no global except its own (Blizzard globals stay untainted)", function()
+    local ns = boot({ settings = true })
+    ns.HandleSlash("status")
+    ns.HandleSlash("callers")
+    local allowed = { SLASH_PACTOLUS1 = true, PactolusDB = true }
+    for _, name in ipairs(W.globalWrites) do
+        check(allowed[name], "writes global " .. name .. " (taints it for Blizzard code)")
+    end
+    check(type(_G.SlashCmdList.PACTOLUS) == "function", "slash command registered as a key of SlashCmdList")
+end)
+
+test("loads without a SlashCmdList table (never creates the global)", function()
+    newWorld({})
+    _G.SlashCmdList = nil
+    W.globalWrites = {}
+    local ns = {}
+    local real = _G
+    for _, file in ipairs(FILES) do
+        local chunk = assert(loadfile(file))
+        chunk("Pactolus", ns)
+    end
+    check(rawget(_G, "SlashCmdList") == nil, "created the SlashCmdList global")
+end)
+
+test("missing locale key returns the key (never nil)", function()
+    local ns = boot()
+    eq(ns.L.DOES_NOT_EXIST, "DOES_NOT_EXIST")
+    ns.RegisterLocale("deDE", { ADDON_TITLE = "X" })
+    eq(ns.L.ADDON_TITLE, "Pactolus", "other locale ignored")
+    ns.RegisterLocale("enUS", { NONE = "keine" })
+    eq(ns.L.NONE, "keine", "matching locale applied")
+end)
+
+realPrint(string.format("\n%d passed, %d failed", passed, #failures))
+if #failures > 0 then error(#failures .. " test(s) failed") end

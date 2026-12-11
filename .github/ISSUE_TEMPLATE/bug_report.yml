@@ -1,0 +1,32 @@
+name: Bug report
+description: A wrong price, an error message, or something that stopped working
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected and what you saw instead. For a wrong price, name the addon showing it and the item.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of /pactolus status
+      description: Paste the chat lines. For one item, also paste the output of `/pactolus item <item link>`.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Pactolus, Auctionator and Midas versions
+      placeholder: "Pactolus 0.1.4, Auctionator x.y.z, Midas 1.4.1"
+    validations:
+      required: true
+  - type: textarea
+    id: errors
+    attributes:
+      label: Lua error or taint log (if any)
+      description: Error text from BugSack or the default error frame. For a blocked action, the matching lines of Logs\taint.log (turn it on with /console taintLog 2).
+      render: text

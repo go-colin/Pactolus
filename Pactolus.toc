@@ -1,0 +1,29 @@
+## Interface: 16001
+## Title: Pactolus
+## Notes: Makes every addon that reads Auctionator prices use your Midas prices instead, with Auctionator as the automatic fallback. Per-addon choice in Settings > AddOns > Pactolus.
+## Author: goever
+## Version: 0.1.4
+## X-License: MIT
+## X-Category: Auction/Economy
+## Category: Auctions
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## IconTexture: Interface\AddOns\Pactolus\Media\Icon.tga
+## OptionalDeps: Auctionator, Midas
+## SavedVariables: PactolusDB
+
+Locale.lua
+Core.lua
+Resolver.lua
+Wrapper.lua
+Options.lua
+Commands.lua

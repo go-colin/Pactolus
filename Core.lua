@@ -1,0 +1,301 @@
+-- Pactolus: answers other addons' Auctionator price requests with Midas prices.
+-- Core: namespace, saved variables, caller registry, routing decision, event dispatch.
+local addonName, ns = ...
+local L = ns.L
+
+ns.name = addonName
+ns.version = "0.1.4"
+
+-- callerID Pactolus uses for its own calls into Auctionator; never routed.
+ns.CALLER_ID = "Pactolus"
+-- callers recorded automatically (the user can still set others by hand)
+ns.MAX_CALLERS = 64
+ns.MAX_ID_LENGTH = 48
+-- callers known from the installed addon set, shown in options before their first request.
+-- Baganator has no entry: it reads prices through Syndicator.
+ns.KNOWN_CALLERS = { "Mastercraft", "Syndicator", "OneForAll", "ForeverFishing", "Jettison", "ItemTree" }
+
+ns.MODES = { midas = true, auctionator = true }
+ns.METRICS = { current = true, fair = true, live = true }
+ns.POLICIES = { midasFirst = true, unlessStale = true, freshest = true }
+ns.STALE_MIN, ns.STALE_MAX = 1, 30
+-- sanity guard: a current/live price below this share of Midas' fair price is replaced by the fair price
+ns.GUARD_MIN, ns.GUARD_MAX = 10, 90
+ns.MAX_MISSES = 300
+
+ns.DEFAULTS = {
+    enabled = true,
+    defaultMode = "midas",
+    metric = "current",
+    policy = "unlessStale",
+    staleDays = 3,
+    guard = true,
+    guardPercent = 25,
+    variantFallback = true,
+    variantStaleDays = 7,
+    welcome = true,
+}
+
+-- this session only, never saved: [callerID] = { asked, midas, fallback, pass } (price requests)
+ns.session = {}
+ns.overflow = { asked = 0, midas = 0, fallback = 0, pass = 0 }
+-- this session only: how often the sanity guard replaced a price
+ns.guardHits = 0
+-- this session only: how often a suffix variant was answered with the any-suffix price
+ns.variantHits = 0
+-- this session only: items Midas had no price for. [key string] = { key, id, link, n, auctionator = bool }
+ns.misses = {}
+ns.missCount = 0
+
+---------------------------------------------------------------------------
+-- Events
+---------------------------------------------------------------------------
+local frame = CreateFrame("Frame")
+local handlers = {}
+
+function ns.On(event, fn)
+    local list = handlers[event]
+    if not list then
+        list = {}
+        handlers[event] = list
+        frame:RegisterEvent(event)
+    end
+    list[#list + 1] = fn
+end
+
+frame:SetScript("OnEvent", function(_, event, ...)
+    local list = handlers[event]
+    if not list then return end
+    for i = 1, #list do
+        local ok, err = pcall(list[i], ...)
+        if not ok then
+            local handler = geterrorhandler and geterrorhandler()
+            if handler then handler(err) end
+        end
+    end
+end)
+
+---------------------------------------------------------------------------
+-- Output
+---------------------------------------------------------------------------
+function ns.Print(text)
+    print("|cffE8B44A" .. L.ADDON_TITLE .. "|r " .. tostring(text))
+end
+
+function ns.Money(copper)
+    if type(copper) ~= "number" then return L.NONE end
+    copper = math.floor(copper)
+    local g = math.floor(copper / 10000)
+    local s = math.floor((copper % 10000) / 100)
+    local c = copper % 100
+    if g > 0 then return string.format("%dg %02ds %02dc", g, s, c) end
+    if s > 0 then return string.format("%ds %02dc", s, c) end
+    return string.format("%dc", c)
+end
+
+---------------------------------------------------------------------------
+-- Saved variables
+---------------------------------------------------------------------------
+local function sanitize(db)
+    local D = ns.DEFAULTS
+    if type(db.enabled) ~= "boolean" then db.enabled = D.enabled end
+    if type(db.defaultMode) ~= "string" or not ns.MODES[db.defaultMode] then db.defaultMode = D.defaultMode end
+    if type(db.metric) ~= "string" or not ns.METRICS[db.metric] then db.metric = D.metric end
+    if type(db.policy) ~= "string" or not ns.POLICIES[db.policy] then db.policy = D.policy end
+    local days = tonumber(db.staleDays)
+    if not days or days ~= days then
+        days = D.staleDays
+    end
+    days = math.floor(days)
+    if days < ns.STALE_MIN then days = ns.STALE_MIN end
+    if days > ns.STALE_MAX then days = ns.STALE_MAX end
+    db.staleDays = days
+
+    if type(db.guard) ~= "boolean" then db.guard = D.guard end
+    if type(db.welcome) ~= "boolean" then db.welcome = D.welcome end
+    local pct = tonumber(db.guardPercent)
+    if not pct or pct ~= pct then pct = D.guardPercent end
+    pct = math.floor(pct)
+    if pct < ns.GUARD_MIN then pct = ns.GUARD_MIN end
+    if pct > ns.GUARD_MAX then pct = ns.GUARD_MAX end
+    db.guardPercent = pct
+
+    if type(db.variantFallback) ~= "boolean" then db.variantFallback = D.variantFallback end
+    local vdays = tonumber(db.variantStaleDays)
+    if not vdays or vdays ~= vdays then vdays = D.variantStaleDays end
+    vdays = math.floor(vdays)
+    if vdays < ns.STALE_MIN then vdays = ns.STALE_MIN end
+    if vdays > ns.STALE_MAX then vdays = ns.STALE_MAX end
+    db.variantStaleDays = vdays
+
+    if type(db.callers) ~= "table" then db.callers = {} end
+    for id, entry in pairs(db.callers) do
+        if type(id) ~= "string" or type(entry) ~= "table" then
+            db.callers[id] = nil
+        else
+            if entry.mode ~= nil and (type(entry.mode) ~= "string" or not ns.MODES[entry.mode]) then entry.mode = nil end
+            if entry.metric ~= nil and (type(entry.metric) ~= "string" or not ns.METRICS[entry.metric]) then entry.metric = nil end
+            if entry.seen ~= nil and type(entry.seen) ~= "number" then entry.seen = nil end
+        end
+    end
+    db.schema = 1
+end
+
+function ns.InitDB()
+    if type(_G.PactolusDB) ~= "table" then _G.PactolusDB = {} end
+    sanitize(_G.PactolusDB)
+    ns.db = _G.PactolusDB
+end
+
+ns.On("ADDON_LOADED", function(name)
+    if name == addonName then ns.InitDB() end
+end)
+
+---------------------------------------------------------------------------
+-- Misses: items a routed request asked for that Midas has no price for (session only, capped)
+---------------------------------------------------------------------------
+-- item: an item ID or a lookup target from Resolver.ResolveLink; hasAuctionator: Auctionator answered instead
+function ns.RecordMiss(item, hasAuctionator)
+    local key, id, link
+    if type(item) == "table" then key, id, link = item.key, item.id, item.link else key, id = item, item end
+    if key == nil then return end
+    local name = tostring(key)
+    local entry = ns.misses[name]
+    if not entry then
+        if ns.missCount >= ns.MAX_MISSES then return end
+        entry = { key = key, id = id, link = link, n = 0 }
+        ns.misses[name] = entry
+        ns.missCount = ns.missCount + 1
+    end
+    entry.n = entry.n + 1
+    entry.auctionator = hasAuctionator and true or false
+end
+
+-- most asked-for first
+function ns.MissList()
+    local list = {}
+    for _, entry in pairs(ns.misses) do list[#list + 1] = entry end
+    table.sort(list, function(a, b)
+        if a.n ~= b.n then return a.n > b.n end
+        return tostring(a.key) < tostring(b.key)
+    end)
+    return list
+end
+
+function ns.ClearMisses()
+    ns.misses, ns.missCount = {}, 0
+end
+
+---------------------------------------------------------------------------
+-- Callers
+---------------------------------------------------------------------------
+local function callerCount()
+    local n = 0
+    for _ in pairs(ns.db.callers) do n = n + 1 end
+    return n
+end
+
+-- the saved entry of a caller, created on first sight (up to MAX_CALLERS); nil when full or unusable
+function ns.TouchCaller(id)
+    local db = ns.db
+    if not db then return nil end
+    local entry = db.callers[id]
+    if entry then return entry end
+    if #id > ns.MAX_ID_LENGTH or callerCount() >= ns.MAX_CALLERS then return nil end
+    entry = { seen = time() }
+    db.callers[id] = entry
+    return entry
+end
+
+-- user-driven change of one caller's override (field "mode" or "metric"; value nil = default)
+function ns.SetCaller(id, field, value)
+    local db = ns.db
+    if not db or type(id) ~= "string" or (field ~= "mode" and field ~= "metric") then return end
+    if value ~= nil then
+        local set = (field == "mode") and ns.MODES or ns.METRICS
+        if not set[value] then return end
+    end
+    local entry = db.callers[id]
+    if not entry then
+        entry = {}
+        db.callers[id] = entry
+    end
+    entry[field] = value
+    ns.NotifyListeners()
+end
+
+function ns.ResetCallers()
+    if not ns.db then return end
+    for _, entry in pairs(ns.db.callers) do
+        entry.mode, entry.metric = nil, nil
+    end
+    ns.NotifyListeners()
+end
+
+function ns.Stats(id)
+    local s = ns.session[id]
+    if s then return s end
+    if not ns.db or not ns.db.callers[id] then return ns.overflow end
+    s = { asked = 0, midas = 0, fallback = 0, pass = 0 }
+    ns.session[id] = s
+    return s
+end
+
+-- effective settings of a caller, without side effects: mode, metric, hasOverride
+function ns.CallerSettings(id)
+    local db = ns.db
+    if not db then return ns.DEFAULTS.defaultMode, ns.DEFAULTS.metric, false end
+    local entry = db.callers[id]
+    local mode = (entry and entry.mode) or db.defaultMode
+    local metric = (entry and entry.metric) or db.metric
+    return mode, metric, entry ~= nil and (entry.mode ~= nil or entry.metric ~= nil)
+end
+
+-- The routing decision for one request.
+-- Returns metric, stats. metric is nil when the request must go to Auctionator unchanged;
+-- stats (may be nil for unusable callerIDs) is the session counter table of that caller.
+function ns.Route(callerID)
+    local db = ns.db
+    if not db then return nil, nil end
+    if type(callerID) ~= "string" or callerID == "" or callerID == ns.CALLER_ID then return nil, nil end
+    if issecretvalue and issecretvalue(callerID) then return nil, nil end
+    ns.TouchCaller(callerID)
+    local stats = ns.Stats(callerID)
+    if not db.enabled then return nil, stats end
+    local mode, metric = ns.CallerSettings(callerID)
+    if mode ~= "midas" then return nil, stats end
+    return metric, stats
+end
+
+-- Whether a caller's requests are routed to Midas right now, without recording the caller.
+-- Used for update callbacks: addons that only listen (Auctionator's own reagent search, for one)
+-- are relayed Midas updates but do not appear on the Callers page.
+function ns.IsRouted(callerID)
+    local db = ns.db
+    if not db or not db.enabled then return false end
+    if type(callerID) ~= "string" or callerID == "" or callerID == ns.CALLER_ID then return false end
+    local mode = ns.CallerSettings(callerID)
+    return mode == "midas"
+end
+
+-- sorted list for the options page: { id, seen (epoch or nil), known (bool) }
+function ns.CallerList()
+    local out, have = {}, {}
+    for _, id in ipairs(ns.KNOWN_CALLERS) do
+        have[id] = true
+        local entry = ns.db and ns.db.callers[id]
+        out[#out + 1] = { id = id, seen = entry and entry.seen or nil, known = true }
+    end
+    if ns.db then
+        for id, entry in pairs(ns.db.callers) do
+            if not have[id] then
+                out[#out + 1] = { id = id, seen = entry.seen, known = false }
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.id:lower() < b.id:lower() end)
+    return out
+end
+
+-- filled in by Wrapper.lua; here so options code can call it before the wrapper exists
+function ns.NotifyListeners() end
