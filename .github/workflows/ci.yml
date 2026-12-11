@@ -51,7 +51,7 @@ jobs:
         uses: BigWigsMods/packager@v2
         with:
           args: -d
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Pactolus-package
           path: .release/*.zip
