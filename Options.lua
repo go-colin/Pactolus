@@ -314,6 +314,9 @@ function ns.BuildOptions()
         Settings.CreateSlider(category, vdays, vOptions, L.OPT_VARIANT_DAYS_TIP)
     end
 
+    local standalone = addSetting("STANDALONE", "standalone", Settings.VarType.Boolean, L.OPT_STANDALONE, D.standalone)
+    Settings.CreateCheckbox(category, standalone, L.OPT_STANDALONE_TIP)
+
     local welcome = addSetting("WELCOME", "welcome", Settings.VarType.Boolean, L.OPT_WELCOME, D.welcome)
     Settings.CreateCheckbox(category, welcome, L.OPT_WELCOME_TIP)
 

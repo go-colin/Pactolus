@@ -15,12 +15,13 @@ Named after the river whose golden sands gave Midas his gold, and the river he w
 - Fallback rule: Midas unless its data is older than a limit you set *and* Auctionator's is newer. "Always Midas" and "newest data wins" are also available.
 - Random-suffix gear ("of the Beast") is priced per variant with the same key Auctionator uses. A variant whose Midas data is old uses the any-suffix price instead.
 - Sanity guard: a freak low price (a 1c listing, a typo) is replaced by Midas's fair price.
+- Works without Auctionator: the other addons then get an Auctionator-compatible price service backed by Midas alone, so their Auctionator options stay switched on.
 - Per-addon control on the Callers page: send any addon back to Auctionator, or give it its own price type.
 - Small footprint: no network access and no secure-action code. Pactolus only wraps Auctionator's API calls and keeps its own saved variables.
 
 ## Requirements
 
-WoW Forever (interface 16001), Auctionator and Midas. Without Midas, Pactolus passes every request straight to Auctionator.
+WoW Forever (interface 16001) and Midas. Auctionator is optional: with it, Pactolus passes anything Midas cannot answer to Auctionator. Without it, Pactolus offers the other addons an Auctionator-compatible price service backed by Midas alone (switch in Settings, on by default), so MasterCraft, OneForAll and Syndicator keep their Auctionator options. Random-suffix gear gets no price in that mode, since telling variants apart needs Auctionator's suffix tables. Without Midas, Pactolus passes every request straight to Auctionator.
 
 ## Install
 
@@ -51,7 +52,7 @@ Open **Settings > AddOns > Pactolus**, or type `/pactolus`.
 
 ## How it works
 
-Auctionator's public API takes a caller ID with every call. Pactolus replaces the price, age and "is exact" functions on `Auctionator.API.v1` with wrappers that look at the caller ID, decide a source (Midas or Auctionator) from the settings, and return that source's answer; anything it cannot answer goes to the original function. The decision logic lives in `Resolver.lua`, the wrapping in `Wrapper.lua`, the settings pages in `Options.lua`, and the slash commands in `Commands.lua`.
+Auctionator's public API takes a caller ID with every call. Pactolus replaces the price, age and "is exact" functions on `Auctionator.API.v1` with wrappers that look at the caller ID, decide a source (Midas or Auctionator) from the settings, and return that source's answer; anything it cannot answer goes to the original function. The decision logic lives in `Resolver.lua`, the wrapping in `Wrapper.lua`, the stand-in API used when Auctionator is missing in `Standalone.lua`, the settings pages in `Options.lua`, and the slash commands in `Commands.lua`.
 
 ## Development
 

@@ -157,6 +157,13 @@ end
 
 function ns.IsInstalled() return installed end
 
+-- Auctionator's table was replaced (the real one loaded after our stand-in): wrap the new functions
+function ns.Reinstall()
+    installed = false
+    ns.orig = {}
+    return ns.InstallWrappers()
+end
+
 local midasHooked = false
 local function onMidasEvent() ns.NotifyListeners() end
 

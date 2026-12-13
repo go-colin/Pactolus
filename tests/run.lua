@@ -3,7 +3,7 @@
 -- These are unit checks of the routing logic. They are NOT in-game results.
 
 local realPrint = print
-local FILES = { "Locale.lua", "Core.lua", "Resolver.lua", "Wrapper.lua", "Options.lua", "Commands.lua" }
+local FILES = { "Locale.lua", "Core.lua", "Resolver.lua", "Standalone.lua", "Wrapper.lua", "Options.lua", "Commands.lua" }
 local GLOBALS = { "Auctionator", "MidasAPI", "C_Item", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
     "SLASH_PACTOLUS1", "issecretvalue", "InCombatLockdown", "GameTooltip", "MinimalSliderWithSteppersMixin",
     "CreateFrame", "geterrorhandler", "GetLocale", "time", "UIParent" }
@@ -105,6 +105,17 @@ local function makeMidas(data)
         if seen then return { lastSeen = seen } end
         return nil
     end
+    -- own scans with exact times, ascending ({ time = epoch }); `hours` keeps only the last N hours, as Midas does
+    api.GetIntraday = function(i, hours)
+        local list = data.intraday[i]
+        if not list then return nil end
+        local out = {}
+        for _, e in ipairs(list) do
+            if not hours or e.time >= _G.time() - hours * 3600 then out[#out + 1] = e end
+        end
+        if not out[1] then return nil end
+        return out
+    end
     api.RegisterCallback = function(event, fn)
         callbacks[event] = callbacks[event] or {}
         callbacks[event][fn] = true
@@ -122,7 +133,7 @@ local function newWorld(opts)
     for _, k in ipairs(GLOBALS) do _G[k] = nil end
     W = { now = 1700000000, timers = {}, errors = {}, printed = {}, frames = {}, settingsLog = {}, globalWrites = {} }
     W.aData = { prices = {}, ages = {}, dbListeners = {} }
-    W.mData = { ready = true, current = {}, fair = {}, live = {}, lastSeen = {} }
+    W.mData = { ready = true, current = {}, fair = {}, live = {}, lastSeen = {}, intraday = {} }
     W.items = { classes = {}, names = {}, linkNames = {} }
 
     _G.SlashCmdList = {} -- Blizzard creates it before any addon loads
@@ -144,7 +155,7 @@ local function newWorld(opts)
     _G.InCombatLockdown = function() return false end
     _G.C_Item = {
         GetItemInfoInstant = function(link)
-            local id = tonumber(tostring(link):match("item:(%d+)"))
+            local id = type(link) == "number" and link or tonumber(tostring(link):match("item:(%d+)"))
             return id, "type", "subtype", "loc", "icon", W.items.classes[id]
         end,
         GetItemNameByID = function(x)
@@ -377,6 +388,54 @@ test("age answers follow Auctionator's contract (whole days, nil above 21)", fun
     eq(v1().IsAuctionDataExactByItemID("Mastercraft", 100), true, "Midas price counts as exact")
 end)
 
+test("misses: quest items are never listed, so they are not a gap in Midas' data", function()
+    boot()
+    W.items.classes[900] = 12                                  -- Enum.ItemClass.Questitem (Nimboya's Pike)
+    W.items.classes[901] = 7                                   -- trade goods
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 900), nil, "answered as before: no price")
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 901), nil)
+    local list = W.ns.MissList()
+    eq(#list, 1, "only the trade good is a miss")
+    eq(list[1].id, 901)
+    W.aData.prices[900] = 55                                   -- if Auctionator ever does know one, it still answers
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 900), 55, "a quest item with a price is not hidden")
+    eq(#W.ns.MissList(), 1, "and still not listed as a miss")
+end)
+
+test("age counts from Midas' exact scan time: hours-old data is not a day old", function()
+    boot()
+    -- Midas' day-rounded "last seen" says yesterday (30 h ago by the midnight rule); the scan itself was 3 h ago
+    W.aData.prices[100], W.aData.ages[100] = 5000, 1
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now - 30 * 3600
+    W.mData.intraday[100] = { { time = W.now - 20 * 3600 }, { time = W.now - 3 * 3600 } }
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "Midas price")
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 0, "3 hours old is 0 days")
+    -- no scan point newer than the day-rounded time: the day count stands
+    W.mData.intraday[100] = { { time = W.now - 40 * 3600 } }
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 1, "no newer exact time")
+    -- a point 26 h old: still 1 day
+    W.mData.intraday[100] = { { time = W.now - 26 * 3600 } }
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 1, "26 hours is 1 day")
+    -- a Midas without GetIntraday keeps the day count
+    W.mData.intraday[100] = { { time = W.now - 3 * 3600 } }
+    _G.MidasAPI.GetIntraday = nil
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 1, "older Midas: day count")
+    -- an item with no exact times at all (imports, gear variants) keeps the day count
+    W.mData.current["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 555, W.now - 30 * 3600
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 1)
+end)
+
+test("an exact age of 0 ties with Auctionator's 0 instead of losing to it under 'newest data wins'", function()
+    boot()
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now - 30 * 3600   -- day-rounded: 1 day
+    W.mData.intraday[100] = { { time = W.now - 2 * 3600 } }                  -- exact: 2 hours
+    W.aData.prices[100], W.aData.ages[100] = 5000, 0                         -- Auctionator: scanned today
+    W.ns.db.policy = "freshest"
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "tie goes to Midas")
+    W.mData.intraday[100] = nil
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 5000, "without the exact time Auctionator's 0 beats Midas' 1")
+end)
+
 test("links: plain items route by id; suffixed gear, unknown class and pets pass through", function()
     boot()
     W.mData.current[300], W.mData.lastSeen[300] = 111, W.now          -- potion
@@ -585,7 +644,7 @@ test("greeting: says how Pactolus is doing, in each situation", function()
     check(out:find(ns.L.WELCOME_MIDAS_WARMING, 1, true), "midas warming: " .. out)
     ns, out = greetings({ noMidas = true })
     check(out:find(ns.L.WELCOME_NO_MIDAS, 1, true), "no midas: " .. out)
-    ns, out = greetings({ noAuctionator = true })
+    ns, out = greetings({ noAuctionator = true, db = { standalone = false } })
     check(out:find(ns.L.WELCOME_NO_AUCTIONATOR, 1, true), "no auctionator: " .. out)
     ns, out = greetings({}, function(n) n.db.enabled = false end)
     check(out:find(ns.L.WELCOME_OFF, 1, true), "switched off: " .. out)
@@ -755,7 +814,7 @@ test("auto-recorded callers are capped", function()
 end)
 
 test("no Auctionator and no Midas: loads quietly, nothing wrapped", function()
-    local ns = boot({ noAuctionator = true, noMidas = true })
+    local ns = boot({ noAuctionator = true, noMidas = true, db = { standalone = false } })
     eq(ns.IsInstalled(), false)
     ns.HandleSlash("status")
     ns.HandleSlash("item 100")
@@ -769,19 +828,94 @@ test("Auctionator without Midas: everything passes through", function()
 end)
 
 test("Midas without Auctionator: events hooked, no wrapper", function()
-    local ns = boot({ noAuctionator = true })
+    local ns = boot({ noAuctionator = true, db = { standalone = false } })
     eq(ns.IsInstalled(), false)
     eq(ns.IsMidasHooked(), true)
+    eq(rawget(_G, "Auctionator"), nil, "setting off: no stand-in is created")
 end)
 
 test("Auctionator loading after Pactolus is picked up", function()
-    local ns = newWorld({ noAuctionator = true })
+    local ns = newWorld({ noAuctionator = true, db = { standalone = false } })
     fireEvent("ADDON_LOADED", "Pactolus")
     eq(ns.IsInstalled(), false)
     _G.Auctionator = makeAuctionator(W.aData)
     fireEvent("ADDON_LOADED", "Auctionator")
     eq(ns.IsInstalled(), true)
     eq(#ns.wrapped, 7)
+end)
+
+test("standalone: without Auctionator, Midas answers through a stand-in Auctionator API", function()
+    local ns = boot({ noAuctionator = true })
+    check(ns.standalone, "stand-in active")
+    check(ns.IsInstalled(), "wrappers installed on it")
+    eq(#ns.wrapped, 7)
+    eq(#ns.missing, 0)
+    check(_G.Auctionator.PactolusStandalone, "marked as ours")
+    W.items.classes[100] = 0
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now - 3600
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", "|cffffffff|Hitem:100::::::::|h[x]|h|r"), 4000, "by link")
+    -- random-suffix gear needs Auctionator's suffix tables to tell variants apart: without them it gets no price
+    -- rather than the base item's
+    local variant = "|cffffffff|Hitem:400::::::::|h[Plain Robe of the Boar]|h|r"
+    W.items.classes[400], W.items.names[400], W.items.linkNames[variant] = 4, "Plain Robe", "Plain Robe of the Boar"
+    W.mData.current[400], W.mData.lastSeen[400] = 900, W.now
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", variant), nil, "variant: no price, not the base item's")
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 400), 900, "the plain item is still priced")
+    eq(v1().GetAuctionAgeByItemID("OneForAll", 100), 0, "age from Midas")
+    eq(v1().IsAuctionDataExactByItemID("Mastercraft", 100), true)
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 101), nil, "unknown item: nil, no error")
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 101), nil)
+    eq(v1().IsAuctionDataExactByItemID("Mastercraft", 101), false)
+    ns.SetCaller("Syndicator", "mode", "auctionator")
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 100), nil, "a caller set to Auctionator gets nothing: there is none")
+    eq(#W.errors, 0, "no errors")
+end)
+
+test("standalone: update callbacks still fire when Midas reports new prices", function()
+    boot({ noAuctionator = true })
+    local calls = 0
+    v1().RegisterForDBUpdate("Mastercraft", function() calls = calls + 1 end)
+    W.ns.NotifyListeners()
+    runTimers()
+    eq(calls, 1)
+end)
+
+test("standalone: without Midas it answers nil and raises nothing", function()
+    local ns = boot({ noAuctionator = true, noMidas = true })
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), nil)
+    ns.HandleSlash("status")
+    ns.HandleSlash("item 100")
+    eq(#W.errors, 0)
+end)
+
+test("standalone: never replaces a real Auctionator, and the setting turns it off", function()
+    local ns = boot()
+    eq(ns.standalone, false)
+    eq(_G.Auctionator.PactolusStandalone, nil, "the real table is untouched")
+    ns = boot({ noAuctionator = true, db = { standalone = false } })
+    eq(ns.standalone, false)
+    eq(rawget(_G, "Auctionator"), nil)
+end)
+
+test("standalone: the real Auctionator loading later takes over from the stand-in", function()
+    local ns = boot({ noAuctionator = true })
+    check(ns.standalone, "stand-in first")
+    _G.Auctionator = makeAuctionator(W.aData)
+    fireEvent("ADDON_LOADED", "Auctionator")
+    eq(ns.standalone, false)
+    eq(#ns.wrapped, 7)
+    W.aData.prices[200], W.aData.ages[200] = 700, 1
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 200), 700, "falls back to the real Auctionator again")
+end)
+
+test("standalone: status says so, and only the stand-in global is written", function()
+    local ns = boot({ noAuctionator = true })
+    W.printed = {}
+    ns.HandleSlash("status")
+    check(table.concat(W.printed, "\n"):find(ns.L.STATUS_STANDALONE, 1, true), "status line")
+    local allowed = { SLASH_PACTOLUS1 = true, PactolusDB = true, Auctionator = true }
+    for _, name in ipairs(W.globalWrites) do check(allowed[name], "writes global " .. name) end
 end)
 
 test("wrapping twice does not stack", function()
@@ -813,10 +947,10 @@ test("options: category, settings, dropdowns, slider and Callers page register",
     local log = W.settingsLog
     eq(log.category.name, "Pactolus")
     eq(log.registered, log.category)
-    eq(#log.settings, 10, "ten settings")
+    eq(#log.settings, 11, "eleven settings")
     local keys = {}
     for _, s in ipairs(log.settings) do keys[s.key] = true; eq(s.tbl, ns.db, "bound to the saved table") end
-    for _, k in ipairs({ "enabled", "defaultMode", "metric", "policy", "staleDays", "guard", "guardPercent", "variantFallback", "variantStaleDays", "welcome" }) do check(keys[k], k) end
+    for _, k in ipairs({ "enabled", "defaultMode", "metric", "policy", "staleDays", "guard", "guardPercent", "variantFallback", "variantStaleDays", "standalone", "welcome" }) do check(keys[k], k) end
     eq(#log.sliders, 3, "stale days, guard percent and variant days sliders")
     eq(log.sliders[2].lo, 10)
     eq(log.sliders[2].hi, 90)

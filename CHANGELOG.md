@@ -1,6 +1,24 @@
 # Pactolus changelog
 
-## 0.1.4 - first public beta
+## 0.1.4 - beta 2
+
+Auctionator is now optional, and ages read correctly.
+
+### Added
+- Works without Auctionator installed. Pactolus then offers the other addons an Auctionator-compatible price service backed by Midas, so MasterCraft, OneForAll and Syndicator keep their Auctionator options and prices instead of switching them off. Settings has a switch ("Work without Auctionator installed", on by default, takes effect after /reload). Nothing is created when Auctionator is installed. `/pactolus status` says when it is active.
+
+### Fixed
+- Ages are counted from the exact time Midas last scanned an item. Data from a few hours ago now reads 0 days instead of "1 day" just after midnight, so MasterCraft no longer labels fresh Midas prices "Auctionator (1d old)", and "newest data wins" no longer prefers an Auctionator price that is actually older.
+- Quest items (Nimboya's Pike, Shrunken Head ...) are left out of `/pactolus misses`: they are never on the auction house, so having no price is expected. Their lookups are answered as before.
+
+### Known limits
+- Without Auctionator, random-suffix gear ("of the Beast") gets no price: telling variants apart needs Auctionator's suffix tables. Plain items and plain gear are priced as usual.
+- Disenchant, vendor, shopping-list and search lookups are not changed; Midas has no equivalent.
+- Price lines that Auctionator draws itself (for example in OneForAll's tooltip) still show Auctionator's numbers.
+- MasterCraft keeps its own per-version price for random-suffix gear it has seen at the auction house, and labels every price that comes through the Auctionator API "Auctionator", even when it is Midas data.
+- Made for WoW Forever (interface 16001).
+
+## 0.1.4 - beta 1 (first public beta)
 
 Pactolus answers other addons' Auctionator price requests with Midas prices. Auctionator stays the fallback.
 

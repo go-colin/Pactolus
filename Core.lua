@@ -33,6 +33,7 @@ ns.DEFAULTS = {
     guardPercent = 25,
     variantFallback = true,
     variantStaleDays = 7,
+    standalone = true,
     welcome = true,
 }
 
@@ -113,6 +114,7 @@ local function sanitize(db)
 
     if type(db.guard) ~= "boolean" then db.guard = D.guard end
     if type(db.welcome) ~= "boolean" then db.welcome = D.welcome end
+    if type(db.standalone) ~= "boolean" then db.standalone = D.standalone end
     local pct = tonumber(db.guardPercent)
     if not pct or pct ~= pct then pct = D.guardPercent end
     pct = math.floor(pct)
@@ -159,6 +161,7 @@ function ns.RecordMiss(item, hasAuctionator)
     local key, id, link
     if type(item) == "table" then key, id, link = item.key, item.id, item.link else key, id = item, item end
     if key == nil then return end
+    if ns.Resolver and ns.Resolver.IsQuestItem(id) then return end -- never listed: not a gap in Midas' data
     local name = tostring(key)
     local entry = ns.misses[name]
     if not entry then

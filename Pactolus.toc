@@ -24,6 +24,7 @@
 Locale.lua
 Core.lua
 Resolver.lua
+Standalone.lua
 Wrapper.lua
 Options.lua
 Commands.lua

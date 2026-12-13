@@ -18,6 +18,7 @@ local function printStatus()
     else midasText = L.STATUS_MIDAS_MISSING end
     ns.Print(L.STATUS_MIDAS .. " " .. midasText .. (ns.IsMidasHooked() and "" or " (" .. L.STATUS_NO_EVENTS .. ")"))
 
+    if ns.standalone then ns.Print(L.STATUS_STANDALONE) end
     if ns.IsInstalled() then
         ns.Print(L.STATUS_AUCTIONATOR .. " " .. string.format(L.STATUS_WRAPPED, #ns.wrapped, table.concat(ns.wrapped, ", ")))
         if #ns.missing > 0 then

@@ -18,6 +18,9 @@ release. Both use the packager's rules in `.pkgmeta`, so the two zips match.
 1. Change the version in **three** places, all the same: `## Version:` in `Pactolus.toc`, `ns.version` in `Core.lua`,
    and a new top `## <version>` heading in `CHANGELOG.md` with the release notes. (The changelog is what the
    CurseForge file page and the GitHub release show.)
+   For a pre-release (beta 2, 3 ...) the `.toc` and `Core.lua` version stay `0.1.4`; add a new section **above** the
+   earlier ones headed `## 0.1.4 - beta 2` (the check reads only the first word, so it must stay the .toc version) and
+   keep the older sections below it as history. The packager sends the whole file as each release's changelog.
 2. Update `docs/plans/pactolus/IMPLEMENTATION-MATRIX.md` (change log) if requirements changed.
 3. Commit to `main` and wait for CI to pass.
 4. Release, either way:
@@ -26,7 +29,10 @@ release. Both use the packager's rules in `.pkgmeta`, so the two zips match.
      "prerelease" empty for a full release (`v0.1.5`), or enter `beta1` for a Beta file (`v0.1.5-beta1`).
    - Or tag by hand: `git tag -a v0.1.5 -m "Pactolus 0.1.5"` then `git push origin v0.1.5`. The same checks run, but
      CurseForge packages the tag whether or not they pass, so wait for CI on `main` first.
-5. On CurseForge, check the new file: game version "WoW Forever" and the release type. The packager (and so
+5. The CurseForge **project description** is not part of any release: CurseForge's API can upload and update files but has
+   no endpoint for the description. Keep it in `docs/release/CURSEFORGE.md` (section 2) and paste it into the project's
+   editor when it changes; the GitHub overview (`README.md`) is updated in the same commit.
+6. On CurseForge, check the new file: game version "WoW Forever" and the release type. The packager (and so
    CurseForge) marks a tag as Release, unless the tag contains "beta" (Beta) or "alpha" (Alpha). Commits without a
    tag are never published. The `## Version:` line stays `major.minor.patch`: `0.1.5-beta1` is only the tag.
 

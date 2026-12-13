@@ -28,6 +28,7 @@
 | REQ-015 | A freak low price must not reach callers: with the guard on, a Midas current/live price under `guardPercent` of its fair price is replaced by the fair price; the guard is a setting (default on, 25%, 10-90). | User: "Sanity guard" | 2 | forever | Current 100, fair 1000, guard 25%: the caller gets 1000; guard off: 100; fair metric: never changed. | active |
 | REQ-016 | `/pactolus misses` lists the items (variants by key) Midas had no price for this session, most asked first, capped; a login greeting reports the state (and whether Auctionator offers `RegisterForDBUpdate`), friendly, default on, switchable. | User: "add misses"; "Q-003 startup notice ... humanized ... option to disable it (default on)" | 2 | forever | Greeting text differs per state and is hidden when off or after /reload; misses ignores Midas-not-ready. | active |
 | REQ-017 | A suffix variant must not be priced from data that is long out of date: with the setting on, a variant whose Midas data is older than `variantStaleDays` (default 7) gets the any-suffix price when Midas saw the base item more recently; a variant nobody has gets the any-suffix price. | User: "setting for any-suffix price and stale variant data" | 2 | forever | Variant 10 days old, base today: base price; variant 3 days old: variant price; base older than variant: variant kept; setting off: variant kept. | active |
+| REQ-018 | With no Auctionator installed, addons that need to see Auctionator before offering its prices must still see an `Auctionator.API.v1`, answered from Midas alone; nothing is created when any Auctionator exists. | User (0.1.4 beta 2): "auctionator isn't required at all" | 2 | forever | Auctionator absent, setting on: `Auctionator.API.v1` price/age/exact/RegisterForDBUpdate exist and return Midas answers or nil; setting off or Auctionator present: no stand-in; real Auctionator loading later takes over. | active |
 
 ## Target and API evidence
 
@@ -97,6 +98,8 @@
 | DEC-011 / 2026-12-11 | User request | Any-suffix fallback uses the same metric as the variant, applies only to variant links, and is a floor (cheapest of all suffixes), so it never replaces a fresh variant price. Default on, 7 days. | REQ-017 | Check against real listings in game. |
 | DEC-007 / 2026-12-11 | Implementation | Age answers follow Auctionator's contract: whole days, nil when older than 21 days. | REQ-001 | |
 | DEC-008 / 2026-12-11 | Implementation | Callers page is paginated (10 rows) rather than a scroll list, to avoid unverified scroll templates. | REQ-007 | |
+| DEC-012 / 2026-12-13 | User request | Stand-in `Auctionator.API.v1` (`Standalone.lua`) holds only the functions Pactolus wraps; they answer nil/false and the wrappers supply Midas answers. Default on, `standalone` setting, takes effect after /reload. Random-suffix gear gets no price without Auctionator's suffix tables (no base-item price either). | REQ-018 | Re-check in game with Auctionator disabled: MasterCraft, OneForAll, Syndicator options stay enabled. |
+| DEC-013 / 2026-12-13 | User report | Midas ages refine the calendar-day age with the exact time of the item's newest scan (`GetIntraday`, `GetLivePrice`), so hours-old data reads 0 days; Auctionator's contract (whole days, nil above 21) is kept. | REQ-001, REQ-004 | |
 
 ## Completion criteria
 

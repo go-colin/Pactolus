@@ -18,6 +18,29 @@ local function safe(fn, ...)
 end
 
 ---------------------------------------------------------------------------
+-- Quest items
+---------------------------------------------------------------------------
+-- Quest items (Nimboya's Pike, Shrunken Head, Beast Entrails ...) are never on the auction house, so neither Midas nor
+-- Auctionator has a price for them. They are not an addon's gap, so they stay out of the list of items Midas had no
+-- price for. Their lookups are still answered the normal way: nothing is hidden. The class is read once per item
+-- (GetItemInfoInstant needs no server answer); an item the client does not know yet is asked again next time.
+local QUEST_CLASS = (type(rawget(_G, "Enum")) == "table" and type(Enum.ItemClass) == "table" and Enum.ItemClass.Questitem) or 12
+local questCache, questCount = {}, 0
+
+function R.IsQuestItem(id)
+    if type(id) ~= "number" then return false end
+    local known = questCache[id]
+    if known ~= nil then return known end
+    local C = _G.C_Item
+    if not (C and C.GetItemInfoInstant) then return false end
+    local ok, _, _, _, _, _, classID = pcall(C.GetItemInfoInstant, id)
+    if not ok or type(classID) ~= "number" then return false end
+    if questCount >= 20000 then questCache, questCount = {}, 0 end
+    questCache[id], questCount = (classID == QUEST_CLASS), questCount + 1
+    return classID == QUEST_CLASS
+end
+
+---------------------------------------------------------------------------
 -- Midas
 ---------------------------------------------------------------------------
 
@@ -48,7 +71,11 @@ function R.MidasPrice(api, itemID, metric)
     return nil
 end
 
--- whole days since Midas last saw the item on the auction house, or nil when unknown
+-- whole days since Midas last saw the item on the auction house, or nil when unknown.
+-- Midas' own "last seen" (GetMarketInfo) is the midnight that starts the day of its newest daily row, so it rounds
+-- the same way Auctionator's day count does: a scan at 23:00 reads "1 day" at 01:00 the next morning. When that
+-- says a day or more, Midas' exact scan times are asked (GetIntraday, own scans, exact to the second) and the age
+-- is counted from the newest of those instead: data from a few hours ago is 0 days old, as it should be.
 function R.MidasAge(api, itemID)
     local seen
     local info = safe(api.GetMarketInfo, itemID)
@@ -58,7 +85,17 @@ function R.MidasAge(api, itemID)
         seen = live.time
     end
     if not seen then return nil end
-    return max(0, floor((time() - seen) / 86400))
+    local now = time()
+    local age = max(0, floor((now - seen) / 86400))
+    if age >= 1 and type(api.GetIntraday) == "function" then
+        -- only points newer than `age` whole days ago can lower the age, so only those are asked for
+        local points = safe(api.GetIntraday, itemID, age * 24)
+        local last = type(points) == "table" and points[#points] or nil
+        if type(last) == "table" and type(last.time) == "number" and last.time > seen then
+            age = max(0, floor((now - last.time) / 86400))
+        end
+    end
+    return age
 end
 
 ---------------------------------------------------------------------------

@@ -16,7 +16,7 @@ Everything needed to create and fill in the CurseForge project. Items marked **D
 | Release type for the first file | **Beta** until the in-game checks pass (see section 5), then Release. |
 | Logo | PNG, 1:1, at least 400x400 (CurseForge downscales larger). Brief in section 4. |
 | License | **MIT**, copyright "goever" (`LICENSE` file in the package, `## X-License: MIT` in the `.toc`). |
-| Relations | Auctionator: **required dependency**. Midas: **required dependency** if Midas has a Forever file on CurseForge, otherwise name it in the description only. Keep `OptionalDeps` in the `.toc` so the addon still loads, and does nothing harmful, if either is missing. |
+| Relations | Midas: **required dependency** if Midas has a Forever file on CurseForge, otherwise name it in the description only. Auctionator: **optional dependency** (since beta 2 Pactolus works without it). Keep `OptionalDeps` in the `.toc` so the addon still loads, and does nothing harmful, if either is missing. |
 | AI disclosure | CurseForge project pages show an AI-usage label (Auctionator's reads "AI Not Used"). Pactolus was written with Claude's help, so choose the option that says AI was used. **DECIDE** wording with the options the form offers. |
 | Links | Source and Issues: **DECIDE** (a GitHub repo is the usual choice). Author profile: https://www.curseforge.com/members/goever/projects. Discord or donation links are optional. |
 | `.toc` additions after the project exists | `## X-Curse-Project-ID: <number from "About Project">` and optionally `## X-Website:`. `## Author: goever` is already set. |
@@ -36,10 +36,12 @@ Named after the river whose golden sands gave Midas his gold, and the river he w
 - Prices random-suffix gear per variant ("of the Beast"), not as one cheapest-of-all price. When a rarely listed variant's Midas data is old (7 days by default), it uses the any-suffix price instead of an out-of-date one.
 - Sanity guard: one 1c listing or a typo will not drag a price down; a freak low price is replaced by Midas's fair price (adjustable).
 - Tells addons when Midas has new prices, so they refresh on their own.
+- Works without Auctionator: if it is not installed, Pactolus answers in its place, so MasterCraft, OneForAll and Syndicator keep their Auctionator options and still get Midas prices (switch in settings, on by default).
+- Ages are exact: Midas data from a few hours ago reads as fresh, not "1 day old".
 - Per-addon control: send any addon back to Auctionator, or give it a different price type, on the Callers page.
 
 ### Requirements
-WoW Forever (interface 16001), Auctionator and Midas. Without Midas, Pactolus passes everything straight to Auctionator.
+WoW Forever (interface 16001) and Midas. Auctionator is optional: with it, Pactolus passes on anything Midas cannot answer; without it, Pactolus serves Midas prices alone (random-suffix gear then has no price). Without Midas, Pactolus passes everything straight to Auctionator.
 
 ### Install
 Use the CurseForge app (choose your Forever installation), or unzip the `Pactolus` folder into `World of Warcraft\_forever_\Interface\AddOns\`.

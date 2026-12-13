@@ -16,6 +16,7 @@
 | IMP-005 | REQ-012 | forever | S05: complete enUS catalog, fallback, locale registration | none | Claude | `Locale.lua` | implemented | V-002; translations: none shipped |
 | IMP-006 | REQ-013 | forever | S06: controller assessment recorded; stock controls only | IMP-003 | Claude | `docs/plans/pactolus/REQUIREMENTS.md` | implemented (assessment only) | V-014 (not run) |
 | IMP-007 | REQ-014 | forever | S07: TOC, load order, optional deps | none | Claude | `Pactolus.toc` | implemented | V-001; V-015 (in game) |
+| IMP-008 | REQ-018 | forever | S08: stand-in `Auctionator.API.v1` when no Auctionator is installed; setting; status line | IMP-001, IMP-002 | Claude | `Standalone.lua`, `Wrapper.lua`, `Core.lua`, `Options.lua`, `Commands.lua`, `Locale.lua`, `Pactolus.toc` | implemented | V-002 (offline, 59 tests); in game with Auctionator disabled: not run |
 
 Statuses: `planned`, `in progress`, `implemented`, `verified`, `blocked`, `deferred`, `superseded`. `Implemented` does not mean acceptance passed; `verified` requires evidence for that row's criteria and selected targets. No row is `verified`: nothing has run in the game.
 
@@ -92,3 +93,4 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
   `tools/check_release.py` (version in .toc / Core.lua / CHANGELOG / tag, listed files, icon texture, package contents),
   GitHub Actions `CI` (tests, release checks, Forever static validation, packager dry run) and `Release` (checks, then
   tag, then packager GitHub release; CurseForge packages the same tag itself), `docs/RELEASING.md`, issue template.
+- 0.1.4 beta 2 (2026-12-13): stand-in Auctionator API when Auctionator is not installed (REQ-018, DEC-012); exact Midas ages (DEC-013); quest items left out of `/pactolus misses`. Tag `v0.1.4-beta2`, version stays 0.1.4. 59 tests.
