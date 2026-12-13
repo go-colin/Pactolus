@@ -26,7 +26,8 @@ end
 -- The rule is Auctionator's own (Utilities/IsBound): a bind type other than None, On Equip and On Use means bound.
 -- Both facts are fixed properties of the item, read once per item. The class needs no server answer; the bind type needs
 -- the item cached, so an item the client does not know yet is asked to load once and judged next time.
--- A single item that became bound (a bind-on-equip piece that was put on) cannot be known from an ID or a link.
+-- A single item that became bound (a bind-on-equip piece that was put on) cannot be known from an ID or a link; for the
+-- player's own copies R.OwnedBoundIDs (below) answers that when the misses list is built.
 local NEVER_CLASSES = { [12] = true, [13] = true } -- Enum.ItemClass.Questitem, Enum.ItemClass.Key
 local LISTABLE_BIND = { [0] = true, [2] = true, [3] = true } -- None, On Equip, On Use
 local BIND_TYPE_RETURN = 14 -- the 14th return of GetItemInfo (Auctionator's Constants.ITEM_INFO.BIND_TYPE)
@@ -59,6 +60,47 @@ function R.NeverListed(id)
         pcall(C.RequestLoadItemDataByID, id)
     end
     return false
+end
+
+-- Items the player owns that are bound right now: equipped pieces and bag contents. A bind-on-equip item that was put
+-- on (or picked up as a bound copy) is bound for good, but its ID still says "On Equip", so NeverListed cannot know.
+-- The bag and equipment scan is a few dozen reads, so it runs when the misses list is built, never per price lookup.
+-- Returns a set { [itemID] = true }; empty when the game's item APIs are missing.
+local LAST_EQUIPPED_SLOT = 19 -- INVSLOT_LAST_EQUIPPED
+function R.OwnedBoundIDs()
+    local set = {}
+    local C, CC, IL = _G.C_Item, _G.C_Container, _G.ItemLocation
+    if not (C and C.IsBound and C.GetItemID and type(IL) == "table") then return set end
+    local function visit(loc)
+        if not loc then return end
+        if C.DoesItemExist then
+            local okExists, exists = pcall(C.DoesItemExist, loc)
+            if okExists and not exists then return end
+        end
+        local okID, id = pcall(C.GetItemID, loc)
+        if not okID or type(id) ~= "number" or set[id] then return end
+        local okBound, bound = pcall(C.IsBound, loc)
+        if okBound and bound then set[id] = true end
+    end
+    if IL.CreateFromEquipmentSlot then
+        for slot = 1, LAST_EQUIPPED_SLOT do
+            local ok, loc = pcall(IL.CreateFromEquipmentSlot, IL, slot)
+            if ok then visit(loc) end
+        end
+    end
+    if CC and CC.GetContainerNumSlots and IL.CreateFromBagAndSlot then
+        local lastBag = (tonumber(rawget(_G, "NUM_BAG_SLOTS")) or 4) + 1 -- backpack, the bags, and the reagent bag if any
+        for bag = 0, lastBag do
+            local okSlots, slots = pcall(CC.GetContainerNumSlots, bag)
+            if okSlots and type(slots) == "number" then
+                for slot = 1, slots do
+                    local ok, loc = pcall(IL.CreateFromBagAndSlot, IL, bag, slot)
+                    if ok then visit(loc) end
+                end
+            end
+        end
+    end
+    return set
 end
 
 ---------------------------------------------------------------------------

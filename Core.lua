@@ -4,7 +4,7 @@ local addonName, ns = ...
 local L = ns.L
 
 ns.name = addonName
-ns.version = "0.1.4"
+ns.version = "0.1.5"
 
 -- callerID Pactolus uses for its own calls into Auctionator; never routed.
 ns.CALLER_ID = "Pactolus"
@@ -180,9 +180,11 @@ end
 -- most asked-for first
 function ns.MissList()
     local list = {}
+    -- a bind-on-equip item the player has put on, or owns as a bound copy, cannot be sold: it is not a gap either
+    local bound = next(ns.misses) and ns.Resolver and ns.Resolver.OwnedBoundIDs() or {}
     for name, entry in pairs(ns.misses) do
         -- an item recorded before the client knew its bind type may turn out never to be listed: drop it now
-        if ns.Resolver and ns.Resolver.NeverListed(entry.id) then
+        if (ns.Resolver and ns.Resolver.NeverListed(entry.id)) or (type(entry.id) == "number" and bound[entry.id]) then
             ns.misses[name] = nil
             ns.missCount = ns.missCount - 1
         else

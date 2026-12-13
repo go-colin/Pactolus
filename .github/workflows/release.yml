@@ -3,7 +3,9 @@ name: Release
 # Two ways in, same checks either way:
 #   1. Actions > Release > Run workflow (on main): runs the checks, then creates and pushes the v<version> tag
 #      from the .toc version, then builds the package and the GitHub release. Nothing is tagged unless the checks pass.
-#   2. Pushing a tag yourself (git tag v0.1.5 && git push origin v0.1.5): the checks run and the release is built.
+#   2. Pushing a tag yourself (git tag -a v0.1.5 -m "Pactolus 0.1.5" && git push origin main v0.1.5): the checks run and
+#      the release is built. Push the tag in the same command as the commit; a tag left only on your machine builds nothing.
+# Only -alpha* / -beta* tags become GitHub pre-releases; any other tag is a full release and is set as Latest.
 # After the release job, the `curseforge` job asks CurseForge to package the tag (see docs/RELEASING.md).
 
 on:
@@ -81,6 +83,18 @@ jobs:
         uses: BigWigsMods/packager@v2
         env:
           GH_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Only -alpha* and -beta* tags are pre-releases. A plain v<version> tag is a full release and must be GitHub's
+      # Latest, so say so explicitly instead of relying on the packager's default.
+      - name: Set pre-release or Latest on the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$TAG" in
+            *-alpha*|*-beta*) gh release edit "$TAG" --prerelease --latest=false ;;
+            *)                gh release edit "$TAG" --prerelease=false --latest ;;
+          esac
+          gh release view "$TAG" --json tagName,isPrerelease,url --jq '"\(.tagName) prerelease=\(.isPrerelease) \(.url)"'
 
   # Tells CurseForge to package the tag. A separate job, so the `prod` environment (its secret, its variable and any
   # protection rules you set on it) applies to this step only and not to the tests, the tag or the GitHub release.

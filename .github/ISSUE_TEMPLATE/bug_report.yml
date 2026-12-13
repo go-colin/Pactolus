@@ -21,7 +21,7 @@ body:
     id: version
     attributes:
       label: Pactolus, Auctionator and Midas versions
-      placeholder: "Pactolus 0.1.4, Auctionator x.y.z, Midas 1.4.1"
+      placeholder: "Pactolus 0.1.5, Auctionator x.y.z, Midas 1.4.1"
     validations:
       required: true
   - type: textarea

@@ -6,7 +6,7 @@ Everything needed to create and fill in the CurseForge project. Items marked **D
 
 |Field|Value|
 |---|---|
-|Project name|**Pactolus**|
+|Project name|**Pactolus - Midas Price Bridge for Auctionator-Based Addons** (set on CurseForge 2026-12-13; the addon's `## Title` stays `Pactolus`)|
 |Slug (URL)|`pactolus`|
 |Summary (one line)|**Makes every addon that reads Auctionator prices use your Midas prices instead, with Auctionator as the automatic fallback.** (121 characters)|
 |Main category|**Auction \& Economy** (CurseForge's name; flat list, there is no "under Midas" or "under Auctionator"; show the link through Relations and the description).|
@@ -60,7 +60,7 @@ Open **Settings > AddOns > Pactolus**, or type `/pactolus`.
 |`/pactolus callers`|Open the Callers page|
 |`/pactolus status`|What is wrapped, and what each addon received this session|
 |`/pactolus item <id or link>`|Compare Auctionator and Midas for one item; shows the variant for suffix gear|
-|`/pactolus misses`|Items Midas had no price for this session; soulbound, quest and key items are left out (`clear` empties the list)|
+|`/pactolus misses`|Items Midas had no price for this session; soulbound, quest and key items are left out, and so are bind-on-equip items you own as a bound copy (equipped or in your bags) (`clear` empties the list)|
 |`/pactolus on` / `off`|Switch Pactolus on or off|
 |`/pactolus welcome \[on/off]`|Show the login status message, or turn it on or off|
 
@@ -74,6 +74,12 @@ Open **Settings > AddOns > Pactolus**, or type `/pactolus`.
 ### Support
 
 Report problems on the issue tracker (link above). Include the output of `/pactolus status` and any error text from [BugSack](https://www.curseforge.com/wow/addons/bugsack).
+
+---
+
+**AI use disclaimer:** built with the assistance of Claude.
+
+
 
 ## 3\. Screenshots to capture
 

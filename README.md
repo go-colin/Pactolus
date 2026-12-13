@@ -38,7 +38,7 @@ Open **Settings > AddOns > Pactolus**, or type `/pactolus`.
 | `/pactolus callers` | Open the Callers page |
 | `/pactolus status` | What is wrapped, and what each addon received this session |
 | `/pactolus item <id or link>` | Compare Auctionator and Midas for one item; shows the variant for suffix gear |
-| `/pactolus misses` | Items Midas had no price for this session; soulbound, quest and key items are left out (`clear` empties the list) |
+| `/pactolus misses` | Items Midas had no price for this session; soulbound, quest and key items are left out, and so are bind-on-equip items you own as a bound copy (equipped or in your bags) (`clear` empties the list) |
 | `/pactolus on` / `off` | Switch Pactolus on or off |
 | `/pactolus welcome [on/off]` | Show the login status message, or turn it on or off |
 

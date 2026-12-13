@@ -36,22 +36,30 @@ the rules in `.pkgmeta`, so the two zips match.
    changelog, and every earlier file keeps its own. First move the previous section to the top of
    `docs/CHANGELOG-HISTORY.md` (below its introduction), then write the new section. `tools/check_release.py` fails
    when the file has more than one `## ` section.
-   For a pre-release (beta 2, 3 ...) the `.toc` and `Core.lua` version stay `0.1.4`; the section is headed
-   `## 0.1.4 - beta 4` (the check reads only the first word, so it must stay the .toc version).
+   For a pre-release (beta 2, 3 ...) the `.toc` and `Core.lua` version stay the upcoming one (for example `0.1.5`);
+   the section is headed `## 0.1.5 - beta 1` (the check reads only the first word, so it must stay the .toc version).
 2. Make sure `docs/plans/pactolus/IMPLEMENTATION-MATRIX.md` is current: shipped rows, validation evidence, resume checkpoint and a change-log line (and `REQUIREMENTS.md` if a requirement or decision changed).
 3. Commit to `main` and wait for CI to pass.
 4. Release, either way:
    - **Actions > Release > Run workflow** on `main` (recommended). It reruns the tests and `tools/check_release.py`,
      creates and pushes the tag only if they pass, then builds the package and the GitHub release. Leave
      "prerelease" empty for a full release (`v0.1.5`), or enter `beta1` for a Beta file (`v0.1.5-beta1`).
-   - Or tag by hand: `git tag -a v0.1.5 -m "Pactolus 0.1.5"` then `git push origin v0.1.5`. The same checks run first and
-     the `curseforge` job only runs if they pass; wait for CI on `main` before tagging.
+   - Or tag by hand, after the commit: `git tag -a v0.1.5 -m "Pactolus 0.1.5"` then `git push origin main v0.1.5`
+     (the commit and the tag in one push). A tag that stays on your machine builds nothing; plain `git push` does not
+     send tags. Optional safety net: `git config --global push.followTags true` sends annotated tags with the commits
+     they point at. The same checks run first and the `curseforge` job only runs if they pass; wait for CI on `main`
+     before tagging.
+   - Tags are made only for releases and betas, never for tests. If you used the workflow, run `git fetch --tags`
+     afterwards so your local clone has the tag.
 5. The CurseForge **project description** is not part of any release: CurseForge's API can upload and update files but has
    no endpoint for the description. Keep it in `docs/release/CURSEFORGE.md` (section 2) and paste it into the project's
    editor when it changes; the GitHub overview (`README.md`) is updated in the same commit.
 6. On CurseForge, check the new file: game version "WoW Forever" and the release type. The packager (and so
    CurseForge) marks a tag as Release, unless the tag contains "beta" (Beta) or "alpha" (Alpha). Commits without a
    tag are never published. The `## Version:` line stays `major.minor.patch`: `0.1.5-beta1` is only the tag.
+7. On GitHub (Releases): only `-alpha*` / `-beta*` tags are Pre-release. The workflow's last step sets a full release
+   as **Latest** (and a beta as Pre-release, never Latest). GitHub never makes a pre-release Latest, which is why
+   the betas had to be edited by hand; a full release needs no manual step. Check the step's log line.
 
 ## If something goes wrong
 

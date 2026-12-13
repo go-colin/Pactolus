@@ -4,7 +4,7 @@
 
 local realPrint = print
 local FILES = { "Locale.lua", "Core.lua", "Resolver.lua", "Standalone.lua", "Wrapper.lua", "Options.lua", "Commands.lua" }
-local GLOBALS = { "Auctionator", "MidasAPI", "C_Item", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
+local GLOBALS = { "Auctionator", "MidasAPI", "C_Item", "C_Container", "ItemLocation", "NUM_BAG_SLOTS", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
     "SLASH_PACTOLUS1", "issecretvalue", "InCombatLockdown", "GameTooltip", "MinimalSliderWithSteppersMixin",
     "CreateFrame", "geterrorhandler", "GetLocale", "time", "UIParent" }
 
@@ -136,6 +136,8 @@ local function newWorld(opts)
     W.aData = { prices = {}, ages = {}, dbListeners = {} }
     W.mData = { ready = true, current = {}, fair = {}, live = {}, lastSeen = {}, intraday = {} }
     W.items = { classes = {}, names = {}, linkNames = {}, binds = {}, requested = {}, infoCalls = 0 }
+    -- what the player owns: equipped[slot] and bags[bag][slot] = { id = itemID, bound = true/false }
+    W.owned = { equipped = {}, bags = {}, bagSizes = {} }
 
     _G.SlashCmdList = {} -- Blizzard creates it before any addon loads
     _G.time = function() return W.now end
@@ -167,12 +169,35 @@ local function newWorld(opts)
             return "name", "link", 1, 1, 1, "type", "subtype", 1, "loc", "icon", 0, 0, 0, bind
         end,
         RequestLoadItemDataByID = function(id) W.items.requested[#W.items.requested + 1] = id end,
+        DoesItemExist = function(loc) return W.ownedAt(loc) ~= nil end,
+        GetItemID = function(loc)
+            local it = W.ownedAt(loc)
+            if not it then error("no item at that location", 2) end
+            return it.id
+        end,
+        IsBound = function(loc)
+            local it = W.ownedAt(loc)
+            if not it then error("no item at that location", 2) end
+            return it.bound
+        end,
         GetItemNameByID = function(x)
             if type(x) == "number" then return W.items.names[x] end
             if W.items.linkNames[x] then return W.items.linkNames[x] end
             local id = tonumber(tostring(x):match("item:(%d+)"))
             return W.items.names[id]
         end,
+    }
+    function W.ownedAt(loc)
+        if loc.equipSlot then return W.owned.equipped[loc.equipSlot] end
+        local bag = W.owned.bags[loc.bagID]
+        return bag and bag[loc.slotIndex]
+    end
+    _G.ItemLocation = {
+        CreateFromEquipmentSlot = function(_, slot) return { equipSlot = slot } end,
+        CreateFromBagAndSlot = function(_, bag, slot) return { bagID = bag, slotIndex = slot } end,
+    }
+    _G.C_Container = {
+        GetContainerNumSlots = function(bag) return W.owned.bagSizes[bag] or 0 end,
     }
     if not opts.noAuctionator then _G.Auctionator = makeAuctionator(W.aData) end
     if not opts.noMidas then _G.MidasAPI = makeMidas(W.mData) end
@@ -445,6 +470,42 @@ test("misses: an item whose info loads later drops out of the list", function()
     v1().GetAuctionPriceByItemID("Syndicator", 920)
     W.ns.MissList()
     eq(W.items.infoCalls, calls, "the verdict is cached")
+end)
+
+test("misses: a bind-on-equip item the player has bound stays out of the list", function()
+    boot()
+    for id = 930, 934 do W.items.classes[id], W.items.binds[id] = 4, 2 end -- bind on equip: listable by ID
+    W.owned.equipped[16] = { id = 930, bound = true }          -- equipped, so bound now
+    W.owned.bagSizes[0], W.owned.bagSizes[2] = 4, 2
+    W.owned.bags[0] = { [3] = { id = 931, bound = true } }     -- a bound copy in the backpack
+    W.owned.bags[2] = { [1] = { id = 932, bound = false } }    -- an unbound copy: still sellable, so a real gap
+    for id = 930, 934 do eq(v1().GetAuctionPriceByItemID("Syndicator", id), nil) end
+    local ids = {}
+    for _, e in ipairs(W.ns.MissList()) do ids[#ids + 1] = e.id end
+    table.sort(ids)
+    eq(table.concat(ids, ","), "932,933,934", "bound copies are not gaps; unbound and unowned items are")
+    eq(W.ns.missCount, 3, "and the count follows")
+    W.aData.prices[930] = 80
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 930), 80, "answers are unchanged")
+end)
+
+test("misses: the bound-item scan is skipped for lookups and survives missing item APIs", function()
+    boot()
+    W.items.classes[940], W.items.binds[940] = 4, 2
+    W.owned.equipped[1] = { id = 940, bound = true }
+    local scans = 0
+    local isBound = _G.C_Item.IsBound
+    _G.C_Item.IsBound = function(loc) scans = scans + 1 return isBound(loc) end
+    for _ = 1, 50 do v1().GetAuctionPriceByItemID("Syndicator", 940) end
+    eq(scans, 0, "lookups never scan bags or equipment")
+    eq(#W.ns.MissList(), 0, "listing does")
+    check(scans > 0, "the scan ran")
+    -- a client without the bag or item-location APIs: the list still works and keeps the item
+    W.ns.ClearMisses()
+    _G.C_Container, _G.ItemLocation = nil, nil
+    v1().GetAuctionPriceByItemID("Syndicator", 940)
+    eq(#W.ns.MissList(), 1, "no API, no filtering, no error")
+    eq(#W.errors, 0, "no Lua error")
 end)
 
 test("age counts from Midas' exact scan time: hours-old data is not a day old", function()

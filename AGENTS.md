@@ -19,7 +19,14 @@ Auctionator is optional. One job, done well: nothing outside it.
   Never edit them. Auctionator and MasterCraft are "All Rights Reserved": never copy their code or data tables.
 - `.env.prod` holds the CurseForge token. Never read, print or pass it to a command; `tools/curseforge.py` loads it.
 - Never write to the game's installed `AddOns\Pactolus` copy. The user installs from releases.
-- The user commits, tags and pushes. No git writes; read-only git: `git --no-optional-locks log|diff|show|status`.
+- The user commits, tags and pushes. Read-only git: `git --no-optional-locks log|diff|show|status|tag -l|ls-remote`.
+  The one write allowed: `git add` of the release files during release prep, and only when the user asks for it.
+- Tags exist only for releases (including betas). Never create a tag for a test or a checkpoint. A release tag is
+  annotated (`git tag -a`) and always travels with its commit: the hand-off gives one push that sends both
+  (`git push origin main v<version>`), and a tag that exists locally but not on origin is a release that did not
+  happen. Preferred route: Actions > Release > Run workflow, which tags on origin; then `git fetch --tags`.
+- Only `-alpha*` and `-beta*` tags are pre-releases. A plain `v<version>` tag is a full release and must end up as
+  GitHub's Latest without a manual step (the Release workflow enforces it).
 - All user-visible text lives in `Locale.lua`. Globals written: `SLASH_PACTOLUS1`, `PactolusDB` (and the stand-in
   `Auctionator`). Tests enforce both. Never create or reassign a Blizzard-owned global (`SlashCmdList` etc.): only add
   keys to it (taint).
