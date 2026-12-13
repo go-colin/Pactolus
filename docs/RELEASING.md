@@ -10,7 +10,8 @@ release. Both use the packager's rules in `.pkgmeta`, so the two zips match.
 2. CurseForge project > Settings > Source: link the repository and set Automatic Packaging to "packager will
    package any new tagged commits it sees when code is published". CurseForge adds a webhook to the repository.
 3. Optional: protect `main` and require the `CI` checks (`Offline tests and release checks`, `WoW Forever static
-   validation`, `Build a test package`).
+   validation`; `Build a test package` runs on pull requests only, since the packager skips tagged commits on a push to main and the
+   `Release` workflow packages tags).
 4. Optional: add a tag protection rule for `v*` so that only maintainers can push release tags.
 
 ## Each release

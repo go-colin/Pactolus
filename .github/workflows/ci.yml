@@ -39,8 +39,12 @@ jobs:
       - name: Validate the addon against the Forever target
         run: node "$RUNNER_TEMP/validator/plugins/wow-addon-dev/skills/wow-addon-development/scripts/validate-addon.mjs" . --target forever
 
+  # Pull requests only. On a push to main the packager builds nothing for a commit that carries a tag ("Found future
+  # tag ... not packaging"), which fails the artifact upload on every release commit. Tagged releases are packaged and
+  # checked by the Release workflow, which also runs tools/check_release.py (package contents included).
   package:
     name: Build a test package
+    if: github.event_name == 'pull_request'
     needs: [test, validate]
     runs-on: ubuntu-latest
     steps:
