@@ -37,7 +37,7 @@ the rules in `.pkgmeta`, so the two zips match.
    `docs/CHANGELOG-HISTORY.md` (below its introduction), then write the new section. `tools/check_release.py` fails
    when the file has more than one `## ` section.
    For a pre-release (beta 2, 3 ...) the `.toc` and `Core.lua` version stay `0.1.4`; the section is headed
-   `## 0.1.4 - beta 3` (the check reads only the first word, so it must stay the .toc version).
+   `## 0.1.4 - beta 4` (the check reads only the first word, so it must stay the .toc version).
 2. Make sure `docs/plans/pactolus/IMPLEMENTATION-MATRIX.md` is current: shipped rows, validation evidence, resume checkpoint and a change-log line (and `REQUIREMENTS.md` if a requirement or decision changed).
 3. Commit to `main` and wait for CI to pass.
 4. Release, either way:

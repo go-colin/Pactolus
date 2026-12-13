@@ -38,7 +38,7 @@ Statuses: `planned`, `in progress`, `implemented`, `verified`, `blocked`, `defer
 | V-002 | REQ-001-007, 009-011, 013, 015-023 / S01-S17 | none (stubbed Lua 5.1 via lupa) | static / offline unit | HEAD 3f016c2 plus uncommitted beta 3 tree, 2026-12-13 | `python3 tests/run_tests.py`: stubbed Auctionator, Midas, Settings and frames. Routing, pass-through, fallback, policies, metrics, exact ages, links and suffix variants, guard, misses and never-listed items, greeting per Midas/Auctionator combination, stand-in, READY relay, decision counters, callbacks, saved-variable repair, caps, options and Callers page, slash commands, global-write trap, mutation checks recorded in `beta3/` | 68 passed, 0 failed. Stubs follow Auctionator 359 and Midas 1.4.3 source; they do not prove the real objects behave the same. | pass |
 | V-003 | REQ-007 / S03 | forever | design/visual comparison | n/a | no mock-up requested | n/a (user chose to implement directly) | not applicable |
 | V-004 | REQ-007 / S03 | forever | simulator | n/a | UIForever or Witchcraft round not chosen yet | not run | not run |
-| V-005 | REQ-014, 024 / S14 | none | static | same tree | `python3 tools/check_release.py --tag v0.1.4-beta3`; also run on a changelog with two `##` sections (must fail) | passes on the real tree; fails on the two-section file | pass |
+| V-005 | REQ-014, 024 / S14 | none | static | same tree | `python3 tools/check_release.py --tag v0.1.4-beta4` (run on the beta 3 tree before the rename; not re-run after it, no Python on this machine); also run on a changelog with two `##` sections (must fail) | passes on the real tree; fails on the two-section file | pass |
 | V-010 | REQ-001, 002, 015 / S01, S15 | forever, build unknown | in-game | n/a | With Midas scanned: `/pactolus item <id>` shows both sources; open MasterCraft with "Prices from: Auctionator first" and confirm its price equals the Midas value. Set Mastercraft to Auctionator on the Callers page; the price changes back | not run | not run |
 | V-011 | REQ-006 / S02 | forever, build unknown | in-game | n/a | `/pactolus status` lists `RegisterForDBUpdate` as wrapped (or "not found", see Q-003); after a Midas scan MasterCraft refreshes without waiting 60 s | not run | not run |
 | V-012 | REQ-007, 011 / S03 | forever, build unknown | in-game | n/a | Pactolus and Callers appear under Settings > AddOns; each control changes behavior; values survive `/reload` and a full restart; opening in combat is refused | not run | not run |
@@ -69,19 +69,19 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
 
 - Updated by / at: Claude, 2026-12-13
 - Repository / branch: `go-colin/Pactolus`, `main`
-- Exact HEAD revision: 3f016c2 ("curseforge automatic packaging")
-- Working tree: uncommitted beta 3 work: `Commands.lua`, `Core.lua`, `Locale.lua`, `Options.lua`, `Resolver.lua`, `Standalone.lua`, `Wrapper.lua`, `tests/run.lua`, `tools/check_release.py`, `CHANGELOG.md`, `README.md`, `docs/` (plans incl. `beta3/`, `CHANGELOG-HISTORY.md`, `RELEASING.md`, `release/CURSEFORGE.md`), `AGENTS.md`, `CLAUDE.md`, `.claude/`, `.gitignore`, `.pkgmeta`, `Pactolus.toc`; `docs/HANDOFF.md` deleted; `screenshot/MasterCraft pricing with Pactolus.png` modified by Colin
+- Exact HEAD revision: bf64103 ("Prepare Pactolus beta 3 and project workflow"), plus the beta 4 rename commit
+- Working tree: clean after the beta 4 commit. Beta 4 = the beta 3 work renamed: `v0.1.4-beta3` on origin (3f016c2) was a packaging test without it
 - Last completed slice: S14 (IMP-014); IMP-015 to IMP-017 recorded retroactively for REQ-015 to REQ-017
 - Last verified state: V-001, V-002 (68 tests) and V-005 pass on this tree; no in-game evidence
 - Current slice and pending edits: none
-- Next executable action: Colin commits, then tags. `v0.1.4-beta3` already exists on origin at 3f016c2 (a packaging test, without this work), so the tag for this work needs a new name or the old tag must be retired first; in game, run V-010 to V-021 and record results here; paste the CurseForge description and set Relations (Midas required, Auctionator optional)
+- Next executable action: Colin pushes, tags `v0.1.4-beta4` (new name; beta3 stays retired), then pastes the CurseForge description and checks Relations (Midas required, Auctionator optional); in game, run V-010 to V-021 and record results here. Before tagging run `python3 -I tests/run_tests.py` and `python3 -I tools/check_release.py --tag v0.1.4-beta4` (not run here: no Python)
 - Open questions / blockers: Q-002 (Midas-native callers default), Q-003 (`RegisterForDBUpdate` on Forever), Q-004 (testing route), Q-005 (locales)
 - Decisions to retain: DEC-001 to DEC-020 (REQUIREMENTS.md)
 - Testing choice: pending (Witchcraft vs UIForever); ask when in-game testing starts
 - Controller assessment: REQ-013 recorded; stock controls; hardware not run
 - Options/localization: REQ-007, 011, 012 implemented; enUS only; no linguistic review; in-game menu discovery and persistence not run
 - Read next: `AGENTS.md`, REQUIREMENTS.md (Decisions, Open questions), `beta3/README.md`, `Resolver.lua`, `Wrapper.lua`, `tests/run.lua`
-- Drift since verification: none (V-001, V-002 and V-005 ran on this tree)
+- Drift since verification: beta 3 renamed to beta 4 in text only (CHANGELOG.md heading, RELEASING.md, release skill, this matrix); V-002 and V-005 not re-run after the rename
 
 ## Coverage reconciliation
 
@@ -115,5 +115,5 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
   GitHub Actions `CI` (tests, release checks, Forever static validation, packager dry run) and `Release` (checks, then
   tag, then packager GitHub release; CurseForge packages the same tag itself), `docs/RELEASING.md`, issue template.
 - 0.1.4 beta 2 (2026-12-13): stand-in Auctionator API when Auctionator is not installed (REQ-018, DEC-012); exact Midas ages (DEC-013); quest items left out of `/pactolus misses`. Tag `v0.1.4-beta2`, version stays 0.1.4. 59 tests.
-- 0.1.4 beta 3 (2026-12-13): never-listed items out of the misses list (REQ-019, DEC-014); stand-in needs Midas, per-combination messages, Callers page without Auctionator (REQ-020, DEC-015); READY relayed only to callers answered while Midas was warming, last scan in status (REQ-021, DEC-016); suffix variants priced from the link name without Auctionator's helper (REQ-022, DEC-017); decision trace and disenchant wording (REQ-023, DEC-018); one-release changelog (REQ-024, DEC-019). Plans in `beta3/`. 68 tests; not run in game, not tagged.
+- 0.1.4 beta 4 (2026-12-13; developed as "beta 3", renamed because the beta3 tag was already a packaging test on origin): never-listed items out of the misses list (REQ-019, DEC-014); stand-in needs Midas, per-combination messages, Callers page without Auctionator (REQ-020, DEC-015); READY relayed only to callers answered while Midas was warming, last scan in status (REQ-021, DEC-016); suffix variants priced from the link name without Auctionator's helper (REQ-022, DEC-017); decision trace and disenchant wording (REQ-023, DEC-018); one-release changelog (REQ-024, DEC-019). Plans in `beta3/`. 68 tests; not run in game, not tagged.
 - 2026-12-13 project setup: `AGENTS.md`, `CLAUDE.md`, `.claude/` (plugin and three skills); documentation audit: `docs/HANDOFF.md` removed, requirements and matrix reconciled with the code (IMP-015 to IMP-017 added, V-rows refreshed, blocked and replaced work rewritten), stale test names and comments fixed.

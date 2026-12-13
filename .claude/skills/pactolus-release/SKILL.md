@@ -13,7 +13,7 @@ Details of the pipeline: `docs/RELEASING.md`. Read it when something fails or se
    current (rows, `V-` evidence, resume checkpoint match the tree).
 2. **Version, three places, identical:** `## Version:` in `Pactolus.toc`, `ns.version` in `Core.lua`, and the one
    `## <version>` heading in `CHANGELOG.md`. A beta keeps `0.1.4` there; only the tag and heading suffix change
-   (`## 0.1.4 - beta 3`, tag `v0.1.4-beta3`).
+   (`## 0.1.4 - beta 4`, tag `v0.1.4-beta4`).
 3. **Changelog = this release only.** Move the previous section, verbatim, to the top of `docs/CHANGELOG-HISTORY.md`
    (below its introduction), then write the new one: a one-line summary, then Added / Changed / Fixed / Known limits.
    Player-facing wording, one line per item, no internals. CurseForge keeps each file's changelog, so no history here.

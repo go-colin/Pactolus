@@ -1,6 +1,6 @@
 # Pactolus changelog
 
-## 0.1.4 - beta 3
+## 0.1.4 - beta 4
 
 Suffix gear is priced without Auctionator, soulbound items stay out of the misses list, and logins are quieter.
 
