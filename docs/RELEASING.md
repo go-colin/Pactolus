@@ -1,8 +1,8 @@
 # Releasing Pactolus
 
-A release is a git tag `v<version>`. CurseForge's automatic packaging builds and publishes the CurseForge file from
-the tag. The `Release` workflow builds the same package with the BigWigs packager and attaches it to a GitHub
-release. Both use the packager's rules in `.pkgmeta`, so the two zips match.
+A release is a git tag `v<version>`. The `Release` workflow checks it, builds the package with the BigWigs packager and
+attaches it to a GitHub release, then its `curseforge` job asks CurseForge to package the same tag. Both packagers use
+the rules in `.pkgmeta`, so the two zips match.
 
 ## One-time setup
 
@@ -31,19 +31,21 @@ release. Both use the packager's rules in `.pkgmeta`, so the two zips match.
 ## Each release
 
 1. Change the version in **three** places, all the same: `## Version:` in `Pactolus.toc`, `ns.version` in `Core.lua`,
-   and a new top `## <version>` heading in `CHANGELOG.md` with the release notes. (The changelog is what the
-   CurseForge file page and the GitHub release show.)
-   For a pre-release (beta 2, 3 ...) the `.toc` and `Core.lua` version stay `0.1.4`; add a new section **above** the
-   earlier ones headed `## 0.1.4 - beta 2` (the check reads only the first word, so it must stay the .toc version) and
-   keep the older sections below it as history. The packager sends the whole file as each release's changelog.
-2. Update `docs/plans/pactolus/IMPLEMENTATION-MATRIX.md` (change log) if requirements changed.
+   and the heading of the one `## <version>` section in `CHANGELOG.md`.
+   `CHANGELOG.md` holds **only the release being shipped**: CurseForge and the GitHub release show it as that file's
+   changelog, and every earlier file keeps its own. First move the previous section to the top of
+   `docs/CHANGELOG-HISTORY.md` (below its introduction), then write the new section. `tools/check_release.py` fails
+   when the file has more than one `## ` section.
+   For a pre-release (beta 2, 3 ...) the `.toc` and `Core.lua` version stay `0.1.4`; the section is headed
+   `## 0.1.4 - beta 3` (the check reads only the first word, so it must stay the .toc version).
+2. Make sure `docs/plans/pactolus/IMPLEMENTATION-MATRIX.md` is current: shipped rows, validation evidence, resume checkpoint and a change-log line (and `REQUIREMENTS.md` if a requirement or decision changed).
 3. Commit to `main` and wait for CI to pass.
 4. Release, either way:
    - **Actions > Release > Run workflow** on `main` (recommended). It reruns the tests and `tools/check_release.py`,
      creates and pushes the tag only if they pass, then builds the package and the GitHub release. Leave
      "prerelease" empty for a full release (`v0.1.5`), or enter `beta1` for a Beta file (`v0.1.5-beta1`).
-   - Or tag by hand: `git tag -a v0.1.5 -m "Pactolus 0.1.5"` then `git push origin v0.1.5`. The same checks run, but
-     CurseForge packages the tag whether or not they pass, so wait for CI on `main` first.
+   - Or tag by hand: `git tag -a v0.1.5 -m "Pactolus 0.1.5"` then `git push origin v0.1.5`. The same checks run first and
+     the `curseforge` job only runs if they pass; wait for CI on `main` before tagging.
 5. The CurseForge **project description** is not part of any release: CurseForge's API can upload and update files but has
    no endpoint for the description. Keep it in `docs/release/CURSEFORGE.md` (section 2) and paste it into the project's
    editor when it changes; the GitHub overview (`README.md`) is updated in the same commit.
@@ -60,5 +62,4 @@ release. Both use the packager's rules in `.pkgmeta`, so the two zips match.
 - **A tag was made with a wrong version:** delete the tag on GitHub (`git push origin :refs/tags/v0.1.5`), delete the
   file on CurseForge, fix, and release again. Never move a tag that has been published.
 - **The check fails in CI:** run `python3 -I tools/check_release.py` locally; it lists every mismatch.
-- **Using the Actions workflow to publish to CurseForge instead:** do not. CurseForge's own packager already does it,
-  and turning both on uploads twice.
+- **CurseForge shows two files for one tag:** both triggers are on (the `Release` workflow's `curseforge` job and a GitHub webhook, or CurseForge's own packaging). Keep one.

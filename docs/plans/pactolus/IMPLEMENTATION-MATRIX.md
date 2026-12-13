@@ -2,8 +2,9 @@
 
 - Requirements: [REQUIREMENTS.md](REQUIREMENTS.md)
 - Integration owner: Claude (single agent)
-- Updated: 2026-12-11
+- Updated: 2026-12-13
 - Evidence directory: `tests/` (offline harness); in-game evidence none yet
+- Upkeep: Tier 3 (see `AGENTS.md`): update rows, validation evidence and the resume checkpoint after every slice and before handoff
 
 ## Implementation coverage
 
@@ -11,29 +12,45 @@
 |---|---|---|---|---|---|---|---|---|
 | IMP-001 | REQ-001, 002, 003, 004, 005, 008, 009, 011 | forever | S01: a routed `callerID` gets the Midas price/age/exactness by the chosen metric and policy; Auctionator is the fallback; everything else passes through | none | Claude | `Core.lua`, `Resolver.lua`, `Wrapper.lua` | implemented | V-001, V-002; V-010 (in game) |
 | IMP-002 | REQ-006 | forever | S02: Midas scan/import/server events and setting changes fire the `RegisterForDBUpdate` callbacks of routed callers, coalesced and trapped | IMP-001 | Claude | `Wrapper.lua` | implemented | V-002; V-011 and Q-003 (in game) |
-| IMP-003 | REQ-007, 011 | forever | S03: native Settings category (5 settings) and Callers canvas subcategory with per-caller source/price cycling, paging, reset | IMP-001 | Claude | `Options.lua` | implemented | V-002 (stub smoke only); V-012 (in game) |
-| IMP-004 | REQ-010 | forever | S04: `/pactolus`, `callers`, `status`, `item`, `on`, `off` | IMP-001, IMP-003 | Claude | `Commands.lua` | implemented | V-002; V-013 (in game) |
+| IMP-003 | REQ-007, 011 | forever | S03: native Settings category (11 settings, REQ-007) and Callers canvas subcategory with per-caller source/price cycling, paging, reset | IMP-001 | Claude | `Options.lua` | implemented | V-002 (stub smoke only); V-012 (in game) |
+| IMP-004 | REQ-010 | forever | S04: `/pactolus`, `callers`, `status`, `item`, `misses`, `welcome`, `on`, `off` | IMP-001, IMP-003 | Claude | `Commands.lua` | implemented | V-002; V-013 (in game) |
 | IMP-005 | REQ-012 | forever | S05: complete enUS catalog, fallback, locale registration | none | Claude | `Locale.lua` | implemented | V-002; translations: none shipped |
 | IMP-006 | REQ-013 | forever | S06: controller assessment recorded; stock controls only | IMP-003 | Claude | `docs/plans/pactolus/REQUIREMENTS.md` | implemented (assessment only) | V-014 (not run) |
 | IMP-007 | REQ-014 | forever | S07: TOC, load order, optional deps | none | Claude | `Pactolus.toc` | implemented | V-001; V-015 (in game) |
-| IMP-008 | REQ-018 | forever | S08: stand-in `Auctionator.API.v1` when no Auctionator is installed; setting; status line | IMP-001, IMP-002 | Claude | `Standalone.lua`, `Wrapper.lua`, `Core.lua`, `Options.lua`, `Commands.lua`, `Locale.lua`, `Pactolus.toc` | implemented | V-002 (offline, 59 tests); in game with Auctionator disabled: not run |
+| IMP-008 | REQ-018 | forever | S08: stand-in `Auctionator.API.v1` when no Auctionator is installed; setting; status line | IMP-001, IMP-002 | Claude | `Standalone.lua`, `Wrapper.lua`, `Core.lua`, `Options.lua`, `Commands.lua`, `Locale.lua`, `Pactolus.toc` | implemented | V-002; V-021 (in game, Auctionator disabled) |
+| IMP-009 | REQ-019 | forever | S09: never-listed classifier; miss recording and list filter | IMP-008 | Claude | `Resolver.lua`, `Core.lua`, `Commands.lua` | implemented | V-002; `beta3/M1-never-listed-items.md`; V-016 (in game) |
+| IMP-010 | REQ-020 | forever | S10: stand-in needs Midas; combination messages; Callers page without Auctionator | IMP-008 | Claude | `Standalone.lua`, `Core.lua`, `Commands.lua`, `Options.lua`, `Locale.lua` | implemented | V-002; `beta3/M2-standalone-coherence.md`; V-017 (in game) |
+| IMP-011 | REQ-021 | forever | S11: READY relayed to callers answered while Midas warmed; last scan in status | IMP-010 | Claude | `Wrapper.lua`, `Core.lua`, `Commands.lua` | implemented | V-002; `beta3/M3-update-relay.md`; V-018 (in game) |
+| IMP-012 | REQ-022 | forever | S12: variant key from link text without Auctionator's helper | IMP-008 | Claude | `Resolver.lua` | implemented | V-002; `beta3/M4-suffix-gear.md`; V-019 (in game) |
+| IMP-013 | REQ-023 | forever | S13: reason counters and per-item reason; disenchant wording | IMP-012 | Claude | `Resolver.lua`, `Wrapper.lua`, `Commands.lua`, `Locale.lua`, docs | implemented | V-002; `beta3/M5-decision-trace-and-disenchant.md`; V-020 (in game) |
+| IMP-014 | REQ-024 | forever | S14: one-release changelog and archive; release check | none | Claude | `CHANGELOG.md`, `docs/CHANGELOG-HISTORY.md`, `tools/check_release.py`, `docs/RELEASING.md` | implemented | V-005; `beta3/M6-changelog-per-release.md` |
+| IMP-015 | REQ-015 | forever | S15: sanity guard in `Resolver.Decide`; checkbox and slider; status line | IMP-001, IMP-003 | Claude | `Resolver.lua`, `Options.lua`, `Locale.lua`, `Commands.lua` | implemented | V-002; V-010 (in game) |
+| IMP-016 | REQ-016 | forever | S16: `/pactolus misses` and the login greeting | IMP-001, IMP-004 | Claude | `Core.lua`, `Commands.lua`, `Locale.lua` | implemented | V-002; V-013 (in game) |
+| IMP-017 | REQ-017 | forever | S17: any-suffix fallback for stale or missing variant data; checkbox and slider; status line | IMP-001, IMP-003 | Claude | `Resolver.lua`, `Options.lua`, `Locale.lua`, `Commands.lua` | implemented | V-002; V-019 (in game) |
 
-Statuses: `planned`, `in progress`, `implemented`, `verified`, `blocked`, `deferred`, `superseded`. `Implemented` does not mean acceptance passed; `verified` requires evidence for that row's criteria and selected targets. No row is `verified`: nothing has run in the game.
+Statuses: `planned`, `in progress`, `implemented`, `verified`, `blocked`, `deferred`, `superseded`. `Implemented` does not mean acceptance passed; `verified` requires evidence for that row's criteria and selected targets. No row is `verified`: nothing has run in the game. A row stays `implemented` until its V rows pass in game; a code change that affects what a pass proved sets that V row to `stale`.
 
 ## Validation evidence
 
 | ID | REQ IDs / slice | Target and observed build | Mode | Exact addon revision / dirty-state reference | Procedure / fixture and expected result | Observed result / evidence path | Status |
 |---|---|---|---|---|---|---|---|
-| V-001 | REQ-014 / S07 | forever (pinned snapshot, no client) | static | no commit; files as of 2026-12-11 | `node validate-addon.mjs Pactolus --target forever` (wow-addon-dev 3.0.2) | 1 TOC, 6 references, no findings | pass |
-| V-002 | REQ-001-012 / S01-S05 | none (stubbed Lua 5.1 via lupa) | static / offline unit | no commit; files as of 2026-12-11 | `python3 tests/run_tests.py`: 30 tests with stubbed Auctionator, Midas, Settings and frames. Routing, pass-through, fallback, all three policies, metrics, ages, links, error passthrough, callbacks, saved-variable repair, caps, missing addons, options registration, Callers page clicks, slash commands | 30 passed, 0 failed. Stubs follow the local Auctionator and Midas source; they do not prove the real objects behave the same. | pass |
+| V-001 | REQ-014 / S07 | forever (pinned snapshot, no client) | static | HEAD 3f016c2 plus uncommitted beta 3 tree, 2026-12-13 | `node validate-addon.mjs . --target forever` (WoWAddonAPIAgents commit 0d58e8409aadf48038880777c04cec17e40efd01, as in CI) | 1 TOC, 7 references, 1 TGA texture, no findings | pass |
+| V-002 | REQ-001-007, 009-011, 013, 015-023 / S01-S17 | none (stubbed Lua 5.1 via lupa) | static / offline unit | HEAD 3f016c2 plus uncommitted beta 3 tree, 2026-12-13 | `python3 tests/run_tests.py`: stubbed Auctionator, Midas, Settings and frames. Routing, pass-through, fallback, policies, metrics, exact ages, links and suffix variants, guard, misses and never-listed items, greeting per Midas/Auctionator combination, stand-in, READY relay, decision counters, callbacks, saved-variable repair, caps, options and Callers page, slash commands, global-write trap, mutation checks recorded in `beta3/` | 68 passed, 0 failed. Stubs follow Auctionator 359 and Midas 1.4.3 source; they do not prove the real objects behave the same. | pass |
 | V-003 | REQ-007 / S03 | forever | design/visual comparison | n/a | no mock-up requested | n/a (user chose to implement directly) | not applicable |
 | V-004 | REQ-007 / S03 | forever | simulator | n/a | UIForever or Witchcraft round not chosen yet | not run | not run |
-| V-010 | REQ-001, 002 / S01 | forever, build unknown | in-game | n/a | With Midas scanned: `/pactolus item <id>` shows both sources; open MasterCraft with "Prices from: Auctionator first" and confirm its price equals the Midas value. Set Mastercraft to Auctionator on the Callers page; the price changes back | not run | not run |
+| V-005 | REQ-014, 024 / S14 | none | static | same tree | `python3 tools/check_release.py --tag v0.1.4-beta3`; also run on a changelog with two `##` sections (must fail) | passes on the real tree; fails on the two-section file | pass |
+| V-010 | REQ-001, 002, 015 / S01, S15 | forever, build unknown | in-game | n/a | With Midas scanned: `/pactolus item <id>` shows both sources; open MasterCraft with "Prices from: Auctionator first" and confirm its price equals the Midas value. Set Mastercraft to Auctionator on the Callers page; the price changes back | not run | not run |
 | V-011 | REQ-006 / S02 | forever, build unknown | in-game | n/a | `/pactolus status` lists `RegisterForDBUpdate` as wrapped (or "not found", see Q-003); after a Midas scan MasterCraft refreshes without waiting 60 s | not run | not run |
 | V-012 | REQ-007, 011 / S03 | forever, build unknown | in-game | n/a | Pactolus and Callers appear under Settings > AddOns; each control changes behavior; values survive `/reload` and a full restart; opening in combat is refused | not run | not run |
-| V-013 | REQ-010 / S04 | forever, build unknown | in-game | n/a | `/pactolus status` and `item` output is readable and correct | not run | not run |
+| V-013 | REQ-010, 016 / S04, S16 | forever, build unknown | in-game | n/a | `/pactolus status`, `item` and `misses` output is readable and correct; the login line matches the state | not run | not run |
 | V-014 | REQ-013 / S06 | forever | in-game (controller) | n/a | Callers page reachable and operable with a controller | not run (no device stated) | not run |
-| V-015 | REQ-014 / S07 | forever 16001 | in-game | n/a | Addon loads with no Lua errors (BugSack) with: all three present; Midas absent; Auctionator absent | not run | not run |
+| V-015 | REQ-014 / S07 | forever 16001 | in-game | n/a | Addon loads with no Lua errors (BugSack) with: all three present; Midas absent; Auctionator absent; both absent | not run | not run |
+| V-016 | REQ-019 / S09 | forever, build unknown | in-game | n/a | Hover Hearthstone, a quest item and crafted bind-on-pickup gear, then an ordinary item Midas lacks: `/pactolus misses` lists only the last | not run | not run |
+| V-017 | REQ-020 / S10 | forever, build unknown | in-game | n/a | Disable Midas, then Auctionator, then both: login line and `/pactolus status` match; Callers page with no Auctionator shows "Midas (only source)" with the button disabled | not run | not run |
+| V-018 | REQ-021 / S11 | forever, build unknown | in-game | n/a | At login, addons that stamp the time of the last update (OneForAll, MasterCraft) show no "just scanned" from Midas loading; after a real Midas scan they refresh; `/pactolus status` shows the last scan date | not run | not run |
+| V-019 | REQ-017, 022 / S12, S17 | forever, build unknown | in-game | n/a | `/pactolus item <Carnelian Loop of the Beast link>` shows the variant key and price, with and without Auctionator; Syndicator's tooltip shows the variant price; MasterCraft and OneForAll show the any-suffix price (by-ID callers) | not run | not run |
+| V-020 | REQ-023 / S13 | forever, build unknown | in-game | n/a | `/pactolus status` counters grow with use and match `/pactolus item` reasons; a disenchant value in MasterCraft equals its materials' Midas prices after the cut | not run | not run |
+| V-021 | REQ-018 / S08 | forever, build unknown | in-game | n/a | With Auctionator disabled: MasterCraft, OneForAll and Syndicator keep their Auctionator options and show Midas prices; enabling Auctionator and reloading restores the fallback | not run | not run |
 
 Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), `stale`.
 
@@ -41,33 +58,37 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
 
 | REQ / row IDs | State | Cause or scope decision / source | Next action and owner | Effect on delivery |
 |---|---|---|---|---|
-| REQ-008 (Midas variants of suffixed gear) | deferred (partial) | DEC-006: suffixed gear links stay on Auctionator in v1; needs Auctionator's suffix mapping or internals (Q-001) | Revisit after in-game checks / Colin decides | Syndicator/Baganator values of random-suffix gear still come from Auctionator |
+| REQ-008 | superseded | DEC-009, REQ-022 | none | none |
 | Auctionator's own tooltip lines | out of scope | A wrapper cannot change text Auctionator draws itself | none | OneForAll's Auctionator-drawn tooltip lines still show Auctionator prices |
+| Suffix gear for callers that ask by item ID (MasterCraft, OneForAll) | out of scope | They never pass a link, so only the any-suffix price can be answered; fixing it means editing those addons (DEC-017) | none | Their tooltips show the cheapest variant; Syndicator and ItemTree get variant prices |
+| Suffix names in other languages | deferred | Variant keys without Auctionator come from English suffix text (DEC-017); a bonus-ID mapping needs a data table that cannot be copied | Revisit if a non-English client needs it / Colin | Other languages fall back to the any-suffix price |
+| Other price sources (TSM, RECrystallize, Oribos) | deferred | Scope decision 2026-12-13: later, not now | Colin | none |
+| Per-caller stale threshold | declined | User, 0.1.3 | none | none |
 
 ## Resume checkpoint
 
-- Updated by / at: Claude, 2026-12-11
-- Repository / branch: none (plain folder, not under git)
-- Exact HEAD revision: no commit
-- Working tree: all files new: `Pactolus.toc`, `Locale.lua`, `Core.lua`, `Resolver.lua`, `Wrapper.lua`, `Options.lua`, `Commands.lua`, `docs/plans/pactolus/*`, `tests/run.lua`, `tests/run_tests.py`
-- Last completed slice: S01 to S07 implemented (IMP-001 to IMP-007)
-- Last verified state: V-001 and V-002 pass (static and offline only); no in-game evidence
+- Updated by / at: Claude, 2026-12-13
+- Repository / branch: `go-colin/Pactolus`, `main`
+- Exact HEAD revision: 3f016c2 ("curseforge automatic packaging")
+- Working tree: uncommitted beta 3 work: `Commands.lua`, `Core.lua`, `Locale.lua`, `Options.lua`, `Resolver.lua`, `Standalone.lua`, `Wrapper.lua`, `tests/run.lua`, `tools/check_release.py`, `CHANGELOG.md`, `README.md`, `docs/` (plans incl. `beta3/`, `CHANGELOG-HISTORY.md`, `RELEASING.md`, `release/CURSEFORGE.md`), `AGENTS.md`, `CLAUDE.md`, `.claude/`, `.gitignore`, `.pkgmeta`, `Pactolus.toc`; `docs/HANDOFF.md` deleted; `screenshot/MasterCraft pricing with Pactolus.png` modified by Colin
+- Last completed slice: S14 (IMP-014); IMP-015 to IMP-017 recorded retroactively for REQ-015 to REQ-017
+- Last verified state: V-001, V-002 (68 tests) and V-005 pass on this tree; no in-game evidence
 - Current slice and pending edits: none
-- Next executable action: in game, `/reload`, then `/pactolus status` and `/pactolus item <an item MasterCraft prices>`; record results as V-010 to V-015. If `RegisterForDBUpdate` shows as "not found", record that under Q-003.
-- Open questions / blockers: Q-001 (gear suffix variants), Q-002 (Midas-native callers ItemTree/Jettison default), Q-003 (RegisterForDBUpdate on Forever), Q-004 (testing route), Q-005 (locales)
-- Decisions to retain: DEC-001 to DEC-008 (REQUIREMENTS.md)
-- Testing choice: pending (Witchcraft vs UIForever); to be asked when in-game testing starts
+- Next executable action: Colin commits, then tags. `v0.1.4-beta3` already exists on origin at 3f016c2 (a packaging test, without this work), so the tag for this work needs a new name or the old tag must be retired first; in game, run V-010 to V-021 and record results here; paste the CurseForge description and set Relations (Midas required, Auctionator optional)
+- Open questions / blockers: Q-002 (Midas-native callers default), Q-003 (`RegisterForDBUpdate` on Forever), Q-004 (testing route), Q-005 (locales)
+- Decisions to retain: DEC-001 to DEC-020 (REQUIREMENTS.md)
+- Testing choice: pending (Witchcraft vs UIForever); ask when in-game testing starts
 - Controller assessment: REQ-013 recorded; stock controls; hardware not run
 - Options/localization: REQ-007, 011, 012 implemented; enUS only; no linguistic review; in-game menu discovery and persistence not run
-- Read next: REQUIREMENTS.md (Decisions, Open questions), `Wrapper.lua`, `Resolver.lua`, `tests/run.lua`
-- Drift since verification: none
+- Read next: `AGENTS.md`, REQUIREMENTS.md (Decisions, Open questions), `beta3/README.md`, `Resolver.lua`, `Wrapper.lua`, `tests/run.lua`
+- Drift since verification: none (V-001, V-002 and V-005 ran on this tree)
 
 ## Coverage reconciliation
 
-- Requirements missing matrix rows: none
-- Implemented requirements awaiting acceptance: REQ-001 to REQ-007, REQ-009 to REQ-014 (in-game checks V-010 to V-015)
-- Unresolved target-specific gaps: forever: Q-003; REQ-008 partial (suffixed gear)
-- Remaining requested work: none beyond in-game acceptance and the deferred item above
+- Requirements missing matrix rows: none (REQ-001 to REQ-024; REQ-008 superseded by REQ-022)
+- Implemented requirements awaiting acceptance: every active REQ (in-game checks V-010 to V-021)
+- Unresolved target-specific gaps: forever: Q-003; suffix gear for by-ID callers (out of scope, see above)
+- Remaining requested work: none beyond in-game acceptance
 
 ## Change log
 - 0.1.1 (2026-12-11): fix ADDON_ACTION_FORBIDDEN `Invite()` on /ginvite. Cause (taint.log): `Commands.lua` re-assigned the
@@ -94,3 +115,5 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
   GitHub Actions `CI` (tests, release checks, Forever static validation, packager dry run) and `Release` (checks, then
   tag, then packager GitHub release; CurseForge packages the same tag itself), `docs/RELEASING.md`, issue template.
 - 0.1.4 beta 2 (2026-12-13): stand-in Auctionator API when Auctionator is not installed (REQ-018, DEC-012); exact Midas ages (DEC-013); quest items left out of `/pactolus misses`. Tag `v0.1.4-beta2`, version stays 0.1.4. 59 tests.
+- 0.1.4 beta 3 (2026-12-13): never-listed items out of the misses list (REQ-019, DEC-014); stand-in needs Midas, per-combination messages, Callers page without Auctionator (REQ-020, DEC-015); READY relayed only to callers answered while Midas was warming, last scan in status (REQ-021, DEC-016); suffix variants priced from the link name without Auctionator's helper (REQ-022, DEC-017); decision trace and disenchant wording (REQ-023, DEC-018); one-release changelog (REQ-024, DEC-019). Plans in `beta3/`. 68 tests; not run in game, not tagged.
+- 2026-12-13 project setup: `AGENTS.md`, `CLAUDE.md`, `.claude/` (plugin and three skills); documentation audit: `docs/HANDOFF.md` removed, requirements and matrix reconciled with the code (IMP-015 to IMP-017 added, V-rows refreshed, blocked and replaced work rewritten), stale test names and comments fixed.

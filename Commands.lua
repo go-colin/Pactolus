@@ -18,6 +18,16 @@ local function printStatus()
     else midasText = L.STATUS_MIDAS_MISSING end
     ns.Print(L.STATUS_MIDAS .. " " .. midasText .. (ns.IsMidasHooked() and "" or " (" .. L.STATUS_NO_EVENTS .. ")"))
 
+    if midas then
+        local scanned = R.LastScan()
+        if scanned then
+            local fmt = _G.date or (os and os.date)
+            ns.Print(string.format(L.STATUS_LAST_SCAN, fmt and fmt("%Y-%m-%d %H:%M", scanned) or tostring(scanned)))
+        else
+            ns.Print(L.STATUS_NO_SCAN)
+        end
+    end
+
     if ns.standalone then ns.Print(L.STATUS_STANDALONE) end
     if ns.IsInstalled() then
         ns.Print(L.STATUS_AUCTIONATOR .. " " .. string.format(L.STATUS_WRAPPED, #ns.wrapped, table.concat(ns.wrapped, ", ")))
@@ -33,6 +43,13 @@ local function printStatus()
     if not db then return end
     ns.Print(string.format(L.STATUS_SETTINGS, enabledText(db.enabled), (db.defaultMode == "midas") and L.MODE_MIDAS or L.MODE_AUCTIONATOR,
         db.metric, db.policy, db.staleDays))
+
+    local parts = {}
+    for _, reason in ipairs(ns.REASONS) do
+        local n = ns.reasonCounts[reason]
+        if n and n > 0 then parts[#parts + 1] = string.format("%s %d", L["REASON_" .. reason], n) end
+    end
+    if #parts > 0 then ns.Print(string.format(L.STATUS_REASONS, table.concat(parts, ", "))) end
 
     ns.Print(string.format(L.STATUS_GUARD, enabledText(db.guard), db.guardPercent, ns.guardHits))
     ns.Print(string.format(L.STATUS_VARIANT, enabledText(db.variantFallback), db.variantStaleDays, ns.variantHits))
@@ -102,7 +119,7 @@ local function printItem(text)
             else
                 local source, price, _, reason = R.Decide(t, metric, true)
                 if source then
-                    text2 = string.format("%s %s (%s)", source, ns.Money(price), reason)
+                    text2 = string.format("%s %s (%s)", source, ns.Money(price), L["REASON_" .. tostring(reason)])
                 else
                     text2 = L.NONE
                 end
@@ -157,14 +174,19 @@ function ns.ShowWelcome(force)
     if not ns.db then return end
     if not force and not ns.db.welcome then return end
     local text
+    local hasMidas = type(rawget(_G, "MidasAPI")) == "table"
     if not ns.db.enabled then
         text = L.WELCOME_OFF
+    elseif not hasMidas and not ns.HasRealAuctionator() then
+        text = L.WELCOME_NEITHER
     elseif not ns.IsInstalled() then
         text = L.WELCOME_NO_AUCTIONATOR
-    elseif type(rawget(_G, "MidasAPI")) ~= "table" then
+    elseif not hasMidas then
         text = L.WELCOME_NO_MIDAS
     elseif not R.Midas() then
         text = L.WELCOME_MIDAS_WARMING
+    elseif ns.standalone then
+        text = L.WELCOME_STANDALONE
     elseif not (ns.orig and ns.orig.RegisterForDBUpdate) then
         text = L.WELCOME_NO_UPDATES
     else

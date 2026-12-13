@@ -63,7 +63,12 @@ local function refreshCallers()
             row.id = item.id
             row.name:SetText(item.seen and item.id or (item.id .. "  " .. L.NOT_SEEN))
             row.name:SetFontObject(item.seen and "GameFontHighlight" or "GameFontDisable")
-            if entry and entry.mode then
+            local midasOnly = not ns.HasRealAuctionator()
+            row.midasOnly = midasOnly
+            setEnabled(row.source, not midasOnly)
+            if midasOnly then
+                row.source:SetText(L.MODE_MIDAS_ONLY)
+            elseif entry and entry.mode then
                 row.source:SetText(modeLabel(entry.mode))
             else
                 row.source:SetText(string.format(L.DEFAULT_FMT, modeLabel(ns.db.defaultMode)))
@@ -91,11 +96,12 @@ local function refreshCallers()
     setEnabled(nextButton, page < pages)
 end
 
+-- bodyText: a string, or a function returning one (read each time the tooltip opens)
 local function attachTooltip(button, titleText, bodyText)
     button:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(titleText)
-        GameTooltip:AddLine(bodyText, 1, 1, 1, true)
+        GameTooltip:AddLine(type(bodyText) == "function" and bodyText() or bodyText, 1, 1, 1, true)
         GameTooltip:Show()
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -142,12 +148,14 @@ local function buildCallersFrame()
         row.source:SetSize(180, 22)
         row.source:SetPoint("LEFT", row.frame, "LEFT", 192, 0)
         row.source:SetScript("OnClick", function()
-            if not row.id then return end
+            if not row.id or row.midasOnly then return end
             local entry = ns.db.callers[row.id]
             ns.SetCaller(row.id, "mode", cycle(MODE_CYCLE, entry and entry.mode))
             refreshCallers()
         end)
-        attachTooltip(row.source, L.TIP_SOURCE_TITLE, L.TIP_SOURCE_BODY)
+        attachTooltip(row.source, L.TIP_SOURCE_TITLE, function()
+            return row.midasOnly and L.TIP_SOURCE_NO_AUCTIONATOR or L.TIP_SOURCE_BODY
+        end)
 
         row.metric = CreateFrame("Button", nil, row.frame, "UIPanelButtonTemplate")
         row.metric:SetSize(150, 22)

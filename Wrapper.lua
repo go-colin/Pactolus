@@ -32,6 +32,25 @@ local EXTRACT = {
 }
 local NEEDS_AGE = { price = false, age = true, exact = false }
 
+-- Callers answered while Midas was not ready hold prices that Midas' READY makes out of date; only they are told when
+-- Midas becomes ready. (A caller answered once Midas was ready has nothing to refresh, and a "prices were updated"
+-- callback at every login would read as a scan to addons that stamp the time of the last update.)
+local MAX_MARKS = 64
+local needsReady, needsCount, readyAll = {}, 0, false
+
+local function markNeedsReady(callerID)
+    if needsReady[callerID] then return end
+    if needsCount >= MAX_MARKS then
+        readyAll = true -- too many to track: the safe side is to tell every routed caller
+        return
+    end
+    needsReady[callerID], needsCount = true, needsCount + 1
+end
+
+local function clearMarks()
+    needsReady, needsCount, readyAll = {}, 0, false
+end
+
 local function wrapLookup(v, name, what, byLink)
     local orig = v[name]
     if type(orig) ~= "function" then
@@ -50,9 +69,11 @@ local function wrapLookup(v, name, what, byLink)
                 if id then
                     if counts and stats then stats.asked = stats.asked + 1 end
                     local source, price, age, reason = R.Decide(id, metric, needAge)
+                    if reason == "midasdown" then markNeedsReady(callerID) end
                     if counts and (reason == "nomidas" or reason == "none") then
                         ns.RecordMiss(id, source ~= nil)
                     end
+                    if counts and reason then ns.reasonCounts[reason] = (ns.reasonCounts[reason] or 0) + 1 end
                     if counts and reason == "guard" then ns.guardHits = ns.guardHits + 1 end
                     if counts and reason == "anysuffix" then ns.variantHits = ns.variantHits + 1 end
                     if source then
@@ -82,19 +103,26 @@ end
 local listeners = {}    -- { id = callerID, fn = callback }
 local MAX_LISTENERS = 256
 local pending = false
+local pendingAll, pendingReady = false, false
 
 ns.listenerCount = function() return #listeners end
 
 local function flush()
     pending = false
+    local all, ready = pendingAll, pendingReady
+    pendingAll, pendingReady = false, false
     if not ns.db or not ns.db.enabled then return end
     if not R.Midas() then return end
+    -- everyone when prices really changed; after READY alone only the callers that were answered without Midas
+    local everyone = all or (ready and readyAll)
+    local marks = needsReady
+    clearMarks()
     -- snapshot: a callback may register another listener
     local snapshot = {}
     for i = 1, #listeners do snapshot[i] = listeners[i] end
     for i = 1, #snapshot do
         local l = snapshot[i]
-        if ns.IsRouted(l.id) then
+        if ns.IsRouted(l.id) and (everyone or (ready and marks[l.id])) then
             local ok, err = pcall(l.fn)
             if not ok then
                 local handler = geterrorhandler and geterrorhandler()
@@ -105,7 +133,9 @@ local function flush()
 end
 
 -- Tell routed callers that prices may have changed. Several requests within half a second give one run.
-function ns.NotifyListeners()
+-- kind "READY": Midas just became ready (see markNeedsReady); anything else: its data changed, tell everyone routed.
+function ns.NotifyListeners(kind)
+    if kind == "READY" then pendingReady = true else pendingAll = true end
     if pending then return end
     pending = true
     if _G.C_Timer and _G.C_Timer.After then
@@ -165,7 +195,9 @@ function ns.Reinstall()
 end
 
 local midasHooked = false
-local function onMidasEvent() ns.NotifyListeners() end
+local function onMidasEvent(event)
+    if event == "READY" then ns.NotifyListeners("READY") else ns.NotifyListeners() end
+end
 
 function ns.HookMidas()
     if midasHooked then return true end

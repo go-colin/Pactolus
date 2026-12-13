@@ -127,6 +127,9 @@ def main():
         fail("CHANGELOG.md: no '## <version>' heading found")
     elif heading.group(1) != version:
         fail("CHANGELOG.md top entry is %s but the .toc version is %s" % (heading.group(1), version))
+    elif len(re.findall(r"^##\s", read("CHANGELOG.md"), re.M)) > 1:
+        fail("CHANGELOG.md has more than one '## ' section: it holds only the release being shipped "
+             "(move older ones to docs/CHANGELOG-HISTORY.md)")
     if args.tag and not re.fullmatch(r"v%s(-(alpha|beta)\d*)?" % re.escape(version), args.tag):
         fail("tag %s does not match the .toc version (expected v%s, or v%s-beta1 / -alpha1 for a pre-release)"
              % (args.tag, version, version))

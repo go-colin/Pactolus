@@ -42,6 +42,9 @@ ns.session = {}
 ns.overflow = { asked = 0, midas = 0, fallback = 0, pass = 0 }
 -- this session only: how often the sanity guard replaced a price
 ns.guardHits = 0
+-- how many price answers each decision reason gave this session (see Resolver.Decide), shown by /pactolus status
+ns.REASONS = { "midas", "guard", "anysuffix", "nomidas", "midasdown", "stale", "fresher", "none" }
+ns.reasonCounts = {}
 -- this session only: how often a suffix variant was answered with the any-suffix price
 ns.variantHits = 0
 -- this session only: items Midas had no price for. [key string] = { key, id, link, n, auctionator = bool }
@@ -161,7 +164,7 @@ function ns.RecordMiss(item, hasAuctionator)
     local key, id, link
     if type(item) == "table" then key, id, link = item.key, item.id, item.link else key, id = item, item end
     if key == nil then return end
-    if ns.Resolver and ns.Resolver.IsQuestItem(id) then return end -- never listed: not a gap in Midas' data
+    if ns.Resolver and ns.Resolver.NeverListed(id) then return end -- never listed: not a gap in Midas' data
     local name = tostring(key)
     local entry = ns.misses[name]
     if not entry then
@@ -177,7 +180,15 @@ end
 -- most asked-for first
 function ns.MissList()
     local list = {}
-    for _, entry in pairs(ns.misses) do list[#list + 1] = entry end
+    for name, entry in pairs(ns.misses) do
+        -- an item recorded before the client knew its bind type may turn out never to be listed: drop it now
+        if ns.Resolver and ns.Resolver.NeverListed(entry.id) then
+            ns.misses[name] = nil
+            ns.missCount = ns.missCount - 1
+        else
+            list[#list + 1] = entry
+        end
+    end
     table.sort(list, function(a, b)
         if a.n ~= b.n then return a.n > b.n end
         return tostring(a.key) < tostring(b.key)
@@ -244,12 +255,21 @@ function ns.Stats(id)
     return s
 end
 
+-- true when a real Auctionator is loaded (not our own stand-in, see Standalone.lua)
+function ns.HasRealAuctionator()
+    local A = rawget(_G, "Auctionator")
+    return A ~= nil and not (type(A) == "table" and A.PactolusStandalone)
+end
+
 -- effective settings of a caller, without side effects: mode, metric, hasOverride
+-- Without a real Auctionator there is nothing to pass requests to, so the source is Midas whatever was saved;
+-- the saved choice is kept for when Auctionator is back.
 function ns.CallerSettings(id)
     local db = ns.db
     if not db then return ns.DEFAULTS.defaultMode, ns.DEFAULTS.metric, false end
     local entry = db.callers[id]
     local mode = (entry and entry.mode) or db.defaultMode
+    if not ns.HasRealAuctionator() then mode = "midas" end
     local metric = (entry and entry.metric) or db.metric
     return mode, metric, entry ~= nil and (entry.mode ~= nil or entry.metric ~= nil)
 end

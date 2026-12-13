@@ -5,6 +5,7 @@
 ## Version: 0.1.4
 ## X-License: MIT
 ## X-Category: Auction/Economy
+## X-Curse-Project-ID: 1868342
 ## Category: Auctions
 ## Category-enUS: Auctions
 ## Category-deDE: Auktionen

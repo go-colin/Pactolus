@@ -116,6 +116,7 @@ local function makeMidas(data)
         if not out[1] then return nil end
         return out
     end
+    api.GetLastScanTime = function() return data.lastScan end
     api.RegisterCallback = function(event, fn)
         callbacks[event] = callbacks[event] or {}
         callbacks[event][fn] = true
@@ -134,7 +135,7 @@ local function newWorld(opts)
     W = { now = 1700000000, timers = {}, errors = {}, printed = {}, frames = {}, settingsLog = {}, globalWrites = {} }
     W.aData = { prices = {}, ages = {}, dbListeners = {} }
     W.mData = { ready = true, current = {}, fair = {}, live = {}, lastSeen = {}, intraday = {} }
-    W.items = { classes = {}, names = {}, linkNames = {} }
+    W.items = { classes = {}, names = {}, linkNames = {}, binds = {}, requested = {}, infoCalls = 0 }
 
     _G.SlashCmdList = {} -- Blizzard creates it before any addon loads
     _G.time = function() return W.now end
@@ -158,6 +159,14 @@ local function newWorld(opts)
             local id = type(link) == "number" and link or tonumber(tostring(link):match("item:(%d+)"))
             return id, "type", "subtype", "loc", "icon", W.items.classes[id]
         end,
+        -- bind types exist only for items "cached" in W.items.binds; the rest return nothing, as an unloaded item does
+        GetItemInfo = function(x)
+            W.items.infoCalls = W.items.infoCalls + 1
+            local bind = W.items.binds[x]
+            if bind == nil then return nil end
+            return "name", "link", 1, 1, 1, "type", "subtype", 1, "loc", "icon", 0, 0, 0, bind
+        end,
+        RequestLoadItemDataByID = function(id) W.items.requested[#W.items.requested + 1] = id end,
         GetItemNameByID = function(x)
             if type(x) == "number" then return W.items.names[x] end
             if W.items.linkNames[x] then return W.items.linkNames[x] end
@@ -402,6 +411,42 @@ test("misses: quest items are never listed, so they are not a gap in Midas' data
     eq(#W.ns.MissList(), 1, "and still not listed as a miss")
 end)
 
+test("misses: soulbound and key items are never listed; answers are unchanged", function()
+    boot()
+    W.items.classes[910], W.items.binds[910] = 0, 1            -- Hearthstone: bind on pickup
+    W.items.classes[911], W.items.binds[911] = 4, 1            -- crafted bind-on-pickup gear
+    W.items.classes[912], W.items.binds[912] = 15, 7           -- bound to the account
+    W.items.classes[913] = 13                                  -- a key (no bind type needed)
+    W.items.classes[914], W.items.binds[914] = 4, 2            -- bind on equip: can be listed
+    W.items.classes[915], W.items.binds[915] = 0, 0            -- no binding
+    W.items.classes[916], W.items.binds[916] = 0, 3            -- bind on use: can be listed
+    for id = 910, 916 do eq(v1().GetAuctionPriceByItemID("Syndicator", id), nil) end
+    local ids = {}
+    for _, e in ipairs(W.ns.MissList()) do ids[#ids + 1] = e.id end
+    table.sort(ids)
+    eq(table.concat(ids, ","), "914,915,916", "only items that can be listed are gaps")
+    W.aData.prices[910] = 70
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 910), 70, "a never-listed item with a price is still answered")
+end)
+
+test("misses: an item whose info loads later drops out of the list", function()
+    boot()
+    W.items.classes[920] = 0                                   -- class known at once, bind type not cached yet
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 920), nil)
+    eq(#W.ns.MissList(), 1, "unknown bind type: kept as a miss")
+    eq(#W.items.requested, 1, "and asked to load")
+    eq(W.items.requested[1], 920)
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 920), nil)
+    eq(#W.items.requested, 1, "asked once per item")
+    W.items.binds[920] = 1                                     -- Hearthstone info arrives
+    eq(#W.ns.MissList(), 0, "listing re-checks it")
+    eq(W.ns.missCount, 0, "and the count follows")
+    local calls = W.items.infoCalls
+    v1().GetAuctionPriceByItemID("Syndicator", 920)
+    W.ns.MissList()
+    eq(W.items.infoCalls, calls, "the verdict is cached")
+end)
+
 test("age counts from Midas' exact scan time: hours-old data is not a day old", function()
     boot()
     -- Midas' day-rounded "last seen" says yesterday (30 h ago by the midnight rule); the scan itself was 3 h ago
@@ -436,7 +481,7 @@ test("an exact age of 0 ties with Auctionator's 0 instead of losing to it under 
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 5000, "without the exact time Auctionator's 0 beats Midas' 1")
 end)
 
-test("links: plain items route by id; suffixed gear, unknown class and pets pass through", function()
+test("links: plain items route by id; a suffixed link without Midas data goes to Auctionator; unknown class and pets pass through", function()
     boot()
     W.mData.current[300], W.mData.lastSeen[300] = 111, W.now          -- potion
     W.aData.prices[300] = 999
@@ -453,12 +498,13 @@ test("links: plain items route by id; suffixed gear, unknown class and pets pass
 
     eq(v1().GetAuctionPriceByItemLink("Syndicator", link(300)), 111, "non-gear link")
     eq(v1().GetAuctionPriceByItemLink("Syndicator", link(400)), 222, "plain gear link")
-    eq(v1().GetAuctionPriceByItemLink("Syndicator", "|cffffffff|Hitem:500::::::::|h[Robe of Healing]|h|r"), 777, "suffixed gear passes through")
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", "|cffffffff|Hitem:500::::::::|h[Robe of Healing]|h|r"), 777, "suffixed gear with no Midas variant: Auctionator's variant price")
     eq(v1().GetAuctionPriceByItemLink("Syndicator", link(600)), 666, "unknown class passes through")
     eq(v1().GetAuctionPriceByItemLink("Syndicator", "|cff0070dd|Hbattlepet:1234:1:3|h[Pet]|h|r"), nil, "battle pet passes through")
     local st = W.ns.session.Syndicator
     eq(st.midas, 2, "midas count")
-    eq(st.pass, 3, "pass count")
+    eq(st.fallback, 1, "the suffixed link went to Auctionator: Midas has no such variant")
+    eq(st.pass, 2, "pass count: the unknown class and the battle pet")
 end)
 
 local VARIANT = "|cff1eff00|Hitem:500::::::::|h[Robe of the Hierophant]|h|r"
@@ -500,14 +546,15 @@ test("suffix variants: stale Midas variant data yields to a fresher Auctionator 
     eq(v1().GetAuctionAgeByItemLink("Syndicator", VARIANT), 1)
 end)
 
-test("suffix variants: unready item info and other key schemes pass through", function()
+test("suffix variants: key helper not ready uses the link's name; other key schemes pass through", function()
     variantWorld()
     W.mData.current["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 555, W.now
+    W.mData.current["gr:500:of the Hierophant"], W.mData.lastSeen["gr:500:of the Hierophant"] = 444, W.now
     W.aData.dbKeys[VARIANT] = nil                                   -- helper would answer asynchronously
-    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 777, "async: pass-through to Auctionator")
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 444, "async: the suffix text from the link's name")
     W.aData.dbKeys[VARIANT] = { "g:500:60", "500" }                 -- item-level scheme (not Forever)
     eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 777, "other scheme: pass-through")
-    eq(W.ns.session.Syndicator.midas, 0)
+    eq(W.ns.session.Syndicator.midas, 1, "only the first answer came from Midas")
 end)
 
 test("suffix variants: plain gear still routes by item ID; per-caller Auctionator mode still wins", function()
@@ -646,6 +693,11 @@ test("greeting: says how Pactolus is doing, in each situation", function()
     check(out:find(ns.L.WELCOME_NO_MIDAS, 1, true), "no midas: " .. out)
     ns, out = greetings({ noAuctionator = true, db = { standalone = false } })
     check(out:find(ns.L.WELCOME_NO_AUCTIONATOR, 1, true), "no auctionator: " .. out)
+    ns, out = greetings({ noAuctionator = true })
+    check(out:find(ns.L.WELCOME_STANDALONE, 1, true), "midas only: " .. out)
+    ns, out = greetings({ noAuctionator = true, noMidas = true })
+    check(out:find(ns.L.WELCOME_NEITHER, 1, true), "neither: " .. out)
+    check(not out:find(ns.L.WELCOME_NO_MIDAS, 1, true), "and not the Midas-only message")
     ns, out = greetings({}, function(n) n.db.enabled = false end)
     check(out:find(ns.L.WELCOME_OFF, 1, true), "switched off: " .. out)
 end)
@@ -756,6 +808,93 @@ test("RegisterForDBUpdate: Auctionator keeps its subscription; Midas events reac
     eq(mc, 1)
 end)
 
+test("READY is relayed only to callers answered while Midas was not ready", function()
+    boot()
+    runTimers()
+    local calls = { Mastercraft = 0, Syndicator = 0, ["Reagent search"] = 0 }
+    for id in pairs(calls) do v1().RegisterForDBUpdate(id, function() calls[id] = calls[id] + 1 end) end
+    W.mData.ready = false                                      -- login: Midas has not loaded its data yet
+    W.aData.prices[100], W.aData.ages[100] = 5000, 1
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 5000, "answered from Auctionator meanwhile")
+    W.mData.ready = true
+    W.mData.fire("READY")
+    runTimers()
+    eq(calls.Mastercraft, 1, "its answer is out of date: told")
+    eq(calls.Syndicator, 0, "never asked while Midas was down: nothing to refresh")
+    eq(calls["Reagent search"], 0, "a listener that never asked is not told either")
+    W.mData.fire("READY")
+    runTimers()
+    eq(calls.Mastercraft, 1, "told once: the mark is cleared")
+    -- the scan itself is a data change for everyone routed
+    W.mData.fire("SCAN_COMPLETE")
+    runTimers()
+    eq(calls.Mastercraft + calls.Syndicator + calls["Reagent search"], 4, "a scan reaches all three")
+end)
+
+test("READY together with a data event in one window reaches everyone", function()
+    boot()
+    runTimers()
+    local mc, syn = 0, 0
+    v1().RegisterForDBUpdate("Mastercraft", function() mc = mc + 1 end)
+    v1().RegisterForDBUpdate("Syndicator", function() syn = syn + 1 end)
+    W.mData.fire("READY")
+    W.mData.fire("SERVER_PRICES_LOADED")
+    runTimers()
+    eq(mc, 1)
+    eq(syn, 1, "server prices change answers for all")
+end)
+
+test("READY: more callers than can be tracked falls back to telling every routed caller", function()
+    boot()
+    runTimers()
+    local quiet = 0
+    v1().RegisterForDBUpdate("Quiet listener", function() quiet = quiet + 1 end)
+    W.mData.ready = false
+    for i = 1, 70 do v1().GetAuctionPriceByItemID("Addon" .. i, 100) end
+    W.mData.ready = true
+    W.mData.fire("READY")
+    runTimers()
+    eq(quiet, 1, "overflow: the safe side")
+end)
+
+test("decision trace: status counts the reason of every price answer, /pactolus item names it", function()
+    local ns = boot()
+    W.items.classes[100], W.items.classes[101], W.items.classes[102] = 0, 0, 0
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now           -- Midas
+    W.aData.prices[101], W.aData.ages[101] = 800, 1                     -- only Auctionator
+    v1().GetAuctionPriceByItemID("Mastercraft", 100)
+    v1().GetAuctionPriceByItemID("Mastercraft", 100)
+    v1().GetAuctionPriceByItemID("Mastercraft", 101)
+    v1().GetAuctionPriceByItemID("Mastercraft", 102)                    -- nobody
+    W.mData.ready = false
+    v1().GetAuctionPriceByItemID("Mastercraft", 101)
+    W.mData.ready = true
+    v1().GetAuctionAgeByItemID("Mastercraft", 100)                      -- ages are not counted
+    eq(ns.reasonCounts.midas, 2)
+    eq(ns.reasonCounts.nomidas, 1)
+    eq(ns.reasonCounts.none, 1)
+    eq(ns.reasonCounts.midasdown, 1)
+    W.printed = {}
+    ns.HandleSlash("status")
+    local out = table.concat(W.printed, "\n")
+    check(out:find("Midas 2, Auctionator (no Midas price) 1, Auctionator (Midas not ready) 1, no price anywhere 1", 1, true), "status line: " .. out)
+    W.printed = {}
+    ns.HandleSlash("item 101")
+    check(table.concat(W.printed, "\n"):find("(" .. ns.L.REASON_nomidas .. ")", 1, true), "item names the reason")
+end)
+
+test("status shows Midas' last own scan", function()
+    local ns = boot()
+    W.mData.lastScan = W.now - 3600
+    W.printed = {}
+    ns.HandleSlash("status")
+    check(table.concat(W.printed, "\n"):find("Midas last own scan:", 1, true), "scan line")
+    W.mData.lastScan = nil
+    W.printed = {}
+    ns.HandleSlash("status")
+    check(table.concat(W.printed, "\n"):find(ns.L.STATUS_NO_SCAN, 1, true), "no scan yet")
+end)
+
 test("listen-only callers are relayed updates but not listed as callers", function()
     boot()
     local calls = 0
@@ -855,20 +994,36 @@ test("standalone: without Auctionator, Midas answers through a stand-in Auctiona
     W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now - 3600
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
     eq(v1().GetAuctionPriceByItemLink("Syndicator", "|cffffffff|Hitem:100::::::::|h[x]|h|r"), 4000, "by link")
-    -- random-suffix gear needs Auctionator's suffix tables to tell variants apart: without them it gets no price
-    -- rather than the base item's
+    -- random-suffix gear: without Auctionator's key helper the variant key comes from the link's own name
     local variant = "|cffffffff|Hitem:400::::::::|h[Plain Robe of the Boar]|h|r"
     W.items.classes[400], W.items.names[400], W.items.linkNames[variant] = 4, "Plain Robe", "Plain Robe of the Boar"
     W.mData.current[400], W.mData.lastSeen[400] = 900, W.now
-    eq(v1().GetAuctionPriceByItemLink("Syndicator", variant), nil, "variant: no price, not the base item's")
+    W.mData.current["gr:400:of the Boar"], W.mData.lastSeen["gr:400:of the Boar"] = 1500, W.now
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", variant), 1500, "variant: its own price, not the base item's")
+    eq(v1().GetAuctionAgeByItemLink("Syndicator", variant), 0, "and its own age")
     eq(v1().GetAuctionPriceByItemID("Syndicator", 400), 900, "the plain item is still priced")
+    local unknown = "|cffffffff|Hitem:400::::::::|h[Plain Robe of the Zebra]|h|r"
+    W.items.linkNames[unknown] = "Plain Robe of the Zebra"
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", unknown), 900, "a suffix Midas has no series for: the any-suffix price")
+    W.ns.db.variantFallback = false
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", unknown), nil, "unless that fallback is switched off")
+    W.ns.db.variantFallback = true
+    W.mData.lastSeen["gr:400:of the Boar"] = W.now - (W.ns.db.variantStaleDays + 2) * DAY
+    W.mData.lastSeen[400] = W.now
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", variant), 900, "stale variant: the variant settings apply here too")
+    -- the link's own text names the suffix even when the client API names the base item
+    local shown = "|cffffffff|Hitem:400::::::::|h[Plain Robe of the Boar]|h|r"
+    W.items.linkNames[shown] = nil
+    W.mData.lastSeen["gr:400:of the Boar"] = W.now
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", shown), 1500, "name read from the link text")
     eq(v1().GetAuctionAgeByItemID("OneForAll", 100), 0, "age from Midas")
     eq(v1().IsAuctionDataExactByItemID("Mastercraft", 100), true)
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 101), nil, "unknown item: nil, no error")
     eq(v1().GetAuctionAgeByItemID("Mastercraft", 101), nil)
     eq(v1().IsAuctionDataExactByItemID("Mastercraft", 101), false)
     ns.SetCaller("Syndicator", "mode", "auctionator")
-    eq(v1().GetAuctionPriceByItemID("Syndicator", 100), nil, "a caller set to Auctionator gets nothing: there is none")
+    eq(v1().GetAuctionPriceByItemID("Syndicator", 100), 4000, "no real Auctionator: a caller set to it still gets Midas")
+    eq(ns.db.callers.Syndicator.mode, "auctionator", "the saved choice is kept")
     eq(#W.errors, 0, "no errors")
 end)
 
@@ -881,12 +1036,56 @@ test("standalone: update callbacks still fire when Midas reports new prices", fu
     eq(calls, 1)
 end)
 
-test("standalone: without Midas it answers nil and raises nothing", function()
+test("standalone: without Midas there is no stand-in, and nothing raises", function()
     local ns = boot({ noAuctionator = true, noMidas = true })
-    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), nil)
+    eq(ns.standalone, false, "nothing to stand in with")
+    eq(rawget(_G, "Auctionator"), nil, "no Auctionator global is created")
+    eq(ns.IsInstalled(), false)
     ns.HandleSlash("status")
     ns.HandleSlash("item 100")
+    fireEvent("PLAYER_LOGIN")
     eq(#W.errors, 0)
+end)
+
+test("standalone: Midas loading after Pactolus brings the stand-in up", function()
+    local ns = boot({ noAuctionator = true, noMidas = true })
+    eq(rawget(_G, "Auctionator"), nil)
+    _G.MidasAPI = makeMidas(W.mData)
+    fireEvent("ADDON_LOADED", "Midas")
+    eq(ns.standalone, true, "after Midas' own load")
+    eq(#ns.wrapped, 7)
+    W.items.classes[100] = 0
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
+    -- or at login, when no later addon load event came
+    ns = boot({ noAuctionator = true, noMidas = true })
+    _G.MidasAPI = makeMidas(W.mData)
+    fireEvent("PLAYER_LOGIN")
+    eq(ns.standalone, true, "at login")
+end)
+
+test("callers: without a real Auctionator every source is Midas and the page says so", function()
+    local ns = boot({ noAuctionator = true, settings = true })
+    eq(ns.HasRealAuctionator(), false)
+    local f = W.settingsLog.canvas
+    f.scripts.OnShow(f)
+    local buttons = {}
+    for _, fr in ipairs(W.frames) do
+        if fr.template == "UIPanelButtonTemplate" then buttons[#buttons + 1] = fr end
+    end
+    local source1 = buttons[1]
+    eq(source1.text, ns.L.MODE_MIDAS_ONLY)
+    eq(source1.enabled, false, "the source button is disabled")
+    source1.scripts.OnClick(source1)
+    eq(ns.db.callers.ForeverFishing and ns.db.callers.ForeverFishing.mode, nil, "a click changes nothing")
+    ns.db.defaultMode = "auctionator"
+    eq((ns.CallerSettings("Mastercraft")), "midas", "the default source is ignored too")
+    ns.db.defaultMode = "midas"
+    -- with a real Auctionator the page works as before
+    _G.Auctionator = makeAuctionator(W.aData)
+    f.scripts.OnShow(f)
+    eq(source1.enabled, true)
+    eq(source1.text, "Default (Midas)")
 end)
 
 test("standalone: never replaces a real Auctionator, and the setting turns it off", function()

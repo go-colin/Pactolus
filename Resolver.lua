@@ -18,26 +18,47 @@ local function safe(fn, ...)
 end
 
 ---------------------------------------------------------------------------
--- Quest items
+-- Items that can never be listed
 ---------------------------------------------------------------------------
--- Quest items (Nimboya's Pike, Shrunken Head, Beast Entrails ...) are never on the auction house, so neither Midas nor
--- Auctionator has a price for them. They are not an addon's gap, so they stay out of the list of items Midas had no
--- price for. Their lookups are still answered the normal way: nothing is hidden. The class is read once per item
--- (GetItemInfoInstant needs no server answer); an item the client does not know yet is asked again next time.
-local QUEST_CLASS = (type(rawget(_G, "Enum")) == "table" and type(Enum.ItemClass) == "table" and Enum.ItemClass.Questitem) or 12
-local questCache, questCount = {}, 0
+-- Quest items, keys and soulbound items (Hearthstone, crafted bind-on-pickup gear, Transformative Cocoon ...) are never on
+-- the auction house, so neither Midas nor Auctionator has a price for them. They are not an addon's gap, so they stay out
+-- of the list of items Midas had no price for. Their lookups are still answered the normal way: nothing is hidden.
+-- The rule is Auctionator's own (Utilities/IsBound): a bind type other than None, On Equip and On Use means bound.
+-- Both facts are fixed properties of the item, read once per item. The class needs no server answer; the bind type needs
+-- the item cached, so an item the client does not know yet is asked to load once and judged next time.
+-- A single item that became bound (a bind-on-equip piece that was put on) cannot be known from an ID or a link.
+local NEVER_CLASSES = { [12] = true, [13] = true } -- Enum.ItemClass.Questitem, Enum.ItemClass.Key
+local LISTABLE_BIND = { [0] = true, [2] = true, [3] = true } -- None, On Equip, On Use
+local BIND_TYPE_RETURN = 14 -- the 14th return of GetItemInfo (Auctionator's Constants.ITEM_INFO.BIND_TYPE)
+local neverCache, neverCount = {}, 0
+local loadAsked = {}
 
-function R.IsQuestItem(id)
+local function remember(id, never)
+    if neverCount >= 20000 then neverCache, neverCount = {}, 0 end
+    neverCache[id], neverCount = never, neverCount + 1
+    return never
+end
+
+function R.NeverListed(id)
     if type(id) ~= "number" then return false end
-    local known = questCache[id]
+    local known = neverCache[id]
     if known ~= nil then return known end
     local C = _G.C_Item
     if not (C and C.GetItemInfoInstant) then return false end
     local ok, _, _, _, _, _, classID = pcall(C.GetItemInfoInstant, id)
     if not ok or type(classID) ~= "number" then return false end
-    if questCount >= 20000 then questCache, questCount = {}, 0 end
-    questCache[id], questCount = (classID == QUEST_CLASS), questCount + 1
-    return classID == QUEST_CLASS
+    if NEVER_CLASSES[classID] then return remember(id, true) end
+    local getInfo = C.GetItemInfo or rawget(_G, "GetItemInfo")
+    if type(getInfo) == "function" then
+        local results = { pcall(getInfo, id) }
+        local bind = results[1] and results[BIND_TYPE_RETURN + 1]
+        if type(bind) == "number" then return remember(id, not LISTABLE_BIND[bind]) end
+    end
+    if not loadAsked[id] and C.RequestLoadItemDataByID then
+        loadAsked[id] = true
+        pcall(C.RequestLoadItemDataByID, id)
+    end
+    return false
 end
 
 ---------------------------------------------------------------------------
@@ -53,6 +74,15 @@ function R.Midas()
         if not (ok and ready) then return nil end
     end
     return api
+end
+
+-- epoch time of Midas' own last full scan, or nil (not ready, never scanned, or an API without it)
+function R.LastScan()
+    local api = R.Midas()
+    if not api or type(api.GetLastScanTime) ~= "function" then return nil end
+    local t = safe(api.GetLastScanTime)
+    if type(t) == "number" and t > 0 then return t end
+    return nil
 end
 
 -- copper (integer) or nil
@@ -226,8 +256,8 @@ end
 ---------------------------------------------------------------------------
 local EQUIPMENT = { [2] = true, [4] = true } -- Enum.ItemClass.Weapon, Enum.ItemClass.Armor
 
--- Auctionator's own database keys for a link (the function its API uses), or nil when unavailable or when the
--- item info is not loaded yet (Auctionator would answer asynchronously; we pass such a request through).
+-- Auctionator's own database keys for a link (the function its API uses), or nil when it is unavailable or the item
+-- info is not loaded yet (Auctionator would answer asynchronously); ResolveLink then falls back to the link's name.
 local function dbKeys(link)
     local A = rawget(_G, "Auctionator")
     local fn = type(A) == "table" and type(A.Utilities) == "table" and A.Utilities.DBKeyFromLink or nil
@@ -238,10 +268,11 @@ local function dbKeys(link)
     return nil
 end
 
--- Link -> lookup target, or nil when the request must stay with Auctionator (battle pets, unknown class,
--- gear whose variant cannot be told). Plain items give { id, key = id }. Gear with a random suffix gives
--- { id, key = "gr:<id>:<suffix>", link, variant = true }: Midas files each variant under that key (it accepts
--- Auctionator's suffix numbers on Forever), so the variant is priced, never the base item.
+-- Link -> lookup target, or nil when the request must stay with Auctionator (battle pets, unknown class, another
+-- key scheme, a name that cannot be told from the base item's). Plain items give { id, key = id }. Gear with a random
+-- suffix gives { id, key = "gr:<id>:<suffix>", link, variant = true }: the suffix is Auctionator's key when its helper
+-- answers, else the suffix text from the link's name. Midas files each variant under that key (it accepts both),
+-- so the variant is priced, never the base item.
 function R.ResolveLink(link)
     if type(link) ~= "string" then return nil end
     if issecretvalue and issecretvalue(link) then return nil end
@@ -263,11 +294,25 @@ function R.ResolveLink(link)
             end
             return nil -- any other gear key scheme: leave it to Auctionator
         end
-        -- Auctionator's helper unavailable or not ready: the name test it uses on Forever
-        -- (a suffixed item's name differs from its base name); suffixed gear then stays with Auctionator
-        local name = safe(C.GetItemNameByID, link)
+        -- Auctionator's helper unavailable or not ready (no Auctionator at all, or its item info not loaded): the name
+        -- test it uses on Forever itself. A suffixed item's name is its base name plus the suffix text, and Midas
+        -- files the variant under that text (gr:<id>:<suffix text>). Language-bound: a text Midas does not know has
+        -- no series there, and the any-suffix fallback (or Auctionator) answers instead.
         local base = safe(C.GetItemNameByID, id)
-        if type(name) ~= "string" or type(base) ~= "string" or name ~= base then return nil end
+        if type(base) ~= "string" or base == "" then return nil end
+        local prefix = base .. " "
+        local function suffixOf(n)
+            if type(n) ~= "string" or n:sub(1, #prefix) ~= prefix then return nil end
+            local text = n:sub(#prefix + 1)
+            if text == "" or #text > 60 then return nil end
+            return text
+        end
+        local named = safe(C.GetItemNameByID, link)
+        local suffix = suffixOf(link:match("|h%[(.-)%]|h")) or suffixOf(named)
+        if suffix then
+            return { id = id, key = "gr:" .. id .. ":" .. suffix, link = link, variant = true }
+        end
+        if named ~= base then return nil end -- a name we cannot tell from the base item's: leave it to Auctionator
     end
     return { id = id, key = id, link = link }
 end

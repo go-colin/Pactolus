@@ -1,0 +1,29 @@
+{
+  "extraKnownMarketplaces": {
+    "wow-addon-api-agents": {
+      "source": {
+        "source": "github",
+        "repo": "JBurlison/WoWAddonAPIAgents"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "wow-addon-dev@wow-addon-api-agents": true
+  },
+  "permissions": {
+    "allow": [
+      "Bash(python3 tests/run_tests.py)",
+      "Bash(python3 -I tests/run_tests.py)",
+      "Bash(python3 tools/check_release.py:*)",
+      "Bash(python3 -I tools/check_release.py:*)",
+      "Bash(git --no-optional-locks log:*)",
+      "Bash(git --no-optional-locks diff:*)",
+      "Bash(git --no-optional-locks show:*)",
+      "Bash(git --no-optional-locks status:*)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
+  }
+}

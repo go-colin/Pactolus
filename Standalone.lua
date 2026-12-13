@@ -15,6 +15,8 @@ function ns.InstallStandalone()
     local db = ns.db
     if not db or not db.standalone then return false end
     if rawget(_G, "Auctionator") ~= nil then return false end
+    -- the stand-in answers from Midas alone: without Midas there is nothing to stand in with
+    if type(rawget(_G, "MidasAPI")) ~= "table" then return false end
 
     local v1 = {
         GetAuctionPriceByItemID = noAnswer,
@@ -32,15 +34,19 @@ function ns.InstallStandalone()
     return true
 end
 
+-- Midas can load after us (load order is not guaranteed): try again whenever an addon loads and at login. The
+-- attempt costs a few table lookups and stops as soon as the stand-in exists or a real Auctionator does.
+ns.On("PLAYER_LOGIN", function() ns.InstallStandalone() end)
+
 ns.On("ADDON_LOADED", function(name)
-    if name == addonName then
-        ns.InstallStandalone()
-    elseif name == "Auctionator" and ns.standalone then
+    if name == "Auctionator" and ns.standalone then
         -- the real one loaded after us and replaced our table: wrap its functions instead
         local A = rawget(_G, "Auctionator")
         if type(A) ~= "table" or not A.PactolusStandalone then
             ns.standalone = false
             ns.Reinstall()
         end
+    elseif not ns.standalone then
+        ns.InstallStandalone()
     end
 end)
