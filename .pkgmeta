@@ -14,5 +14,7 @@ ignore:
   - .gitignore
   - .gitattributes
   - .editorconfig
+  - .env
+  - .env.prod
   - README.md
   - screenshot

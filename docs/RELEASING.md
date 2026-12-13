@@ -7,8 +7,22 @@ release. Both use the packager's rules in `.pkgmeta`, so the two zips match.
 ## One-time setup
 
 1. Create the GitHub repository and push `main`.
-2. CurseForge project > Settings > Source: link the repository and set Automatic Packaging to "packager will
-   package any new tagged commits it sees when code is published". CurseForge adds a webhook to the repository.
+2. CurseForge project > Settings > Source: link the repository (a link only; CurseForge does not add a webhook for you).
+   Something must then tell CurseForge about each new tag. Use ONE of these, not both (two triggers package twice):
+   - **Environment secret and variable (what this repo uses).** In GitHub > Settings > Environments > `prod`, add the
+     API token (from https://www.curseforge.com/account/api-tokens) as the environment **secret** `CURSEFORGE_TOKEN`
+     and the project ID as the environment **variable** `CURSEFORGE_PROJECTID`. Or keep both in the git-ignored
+     `.env.prod` and run `python3 tools/curseforge.py sync` (GitHub CLI signed in). The `Release` workflow's last job,
+     `curseforge`, runs in the `prod` environment after the checks, the tag and the GitHub release, and POSTs to
+     CurseForge's package URL. Only that job sees the environment, so its protection rules (required reviewers, allowed
+     branches and tags) gate the publish step and nothing else; if you restrict tags there, allow `v*`. The token is
+     masked and never printed. If either value is missing the job fails with a message naming it. Update them after
+     rotating the token.
+   - **Webhook.** GitHub repository > Settings > Webhooks > Add webhook, Payload URL
+     `https://www.curseforge.com/api/projects/<projectID>/package?token=<token>`, everything else default. The token
+     sits in the webhook's URL, visible to repository admins. Check Recent Deliveries after a tag push.
+   A tag CurseForge missed can be packaged without a new tag: `python3 tools/curseforge.py package` (reads `.env.prod`
+   and prints only the HTTP status). Never commit the token; `.env.prod` is in `.gitignore` and `.pkgmeta` ignores it.
 3. Optional: protect `main` and require the `CI` checks (`Offline tests and release checks`, `WoW Forever static
    validation`; `Build a test package` runs on pull requests only, since the packager skips tagged commits on a push to main and the
    `Release` workflow packages tags).
@@ -38,6 +52,10 @@ release. Both use the packager's rules in `.pkgmeta`, so the two zips match.
    tag are never published. The `## Version:` line stays `major.minor.patch`: `0.1.5-beta1` is only the tag.
 
 ## If something goes wrong
+
+- **CurseForge never got the tag (no file after the Release run is green):** read the Release run's "Ask CurseForge to
+  package the tag" step (HTTP 2xx means CurseForge accepted it), or run `python3 tools/curseforge.py package`. If both
+  answer 2xx and no file appears, open a CurseForge support ticket with the repo and project links.
 
 - **A tag was made with a wrong version:** delete the tag on GitHub (`git push origin :refs/tags/v0.1.5`), delete the
   file on CurseForge, fix, and release again. Never move a tag that has been published.

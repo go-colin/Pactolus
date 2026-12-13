@@ -81,3 +81,26 @@ jobs:
         uses: BigWigsMods/packager@v2
         env:
           GH_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Tells CurseForge to package the tag. A separate job, so the `prod` environment (its secret, its variable and any
+  # protection rules you set on it) applies to this step only and not to the tests, the tag or the GitHub release.
+  # CURSEFORGE_TOKEN is a `prod` environment secret and CURSEFORGE_PROJECTID a `prod` environment variable.
+  # Use this OR a GitHub webhook, not both (two triggers, two packagings). The token is masked in the log and only the
+  # HTTP status is printed.
+  curseforge:
+    name: Ask CurseForge to package the tag
+    needs: release
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions: {}
+    steps:
+      - name: POST to CurseForge's package URL
+        env:
+          CURSEFORGE_PROJECTID: ${{ vars.CURSEFORGE_PROJECTID }}
+          CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+        run: |
+          if [ -z "$CURSEFORGE_PROJECTID" ]; then echo "CURSEFORGE_PROJECTID is not set as a variable on the prod environment"; exit 1; fi
+          if [ -z "$CURSEFORGE_TOKEN" ]; then echo "CURSEFORGE_TOKEN is not set as a secret on the prod environment"; exit 1; fi
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -d '' "https://www.curseforge.com/api/projects/${CURSEFORGE_PROJECTID}/package?token=${CURSEFORGE_TOKEN}")
+          echo "CurseForge answered HTTP ${code}"
+          case "$code" in 2*) ;; *) exit 1 ;; esac
