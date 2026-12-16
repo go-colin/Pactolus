@@ -36,12 +36,12 @@ Named after the river whose golden sands gave Midas his gold, and the river he w
 * Choose the price type: current lowest (default), fair market, live, or quick sell (Midas's price for selling fast).
 * Falls back to Auctionator when Midas has no price, or when Midas's data is out of date and Auctionator's is newer (you set how many days).
 * Prices random-suffix gear per variant ("of the Beast"), not as one cheapest-of-all price. When a rarely listed variant's Midas data is old (7 days by default), it uses the any-suffix price instead of an out-of-date one.
-* Sanity guard: one 1c listing or a typo will not drag a price down; a freak low price is replaced by Midas's fair price (adjustable).
-* Upper price guard (off by default): a price far above Midas's fair price is replaced by the fair price.
+* Sanity guard: one 1c listing or a typo will not drag a price down; a price more than 75% below Midas's fair price is replaced by the fair price (adjustable).
+* Upper price guard (off by default): a price more than 200% above Midas's fair price is replaced by the fair price (adjustable).
 * Tells addons when Midas has new prices, so they refresh on their own.
 * Works without Auctionator: if it is not installed, Pactolus answers in its place, so MasterCraft, OneForAll and Syndicator keep their Auctionator options and still get Midas prices (switch in settings, on by default).
 * Ages are exact: Midas data from a few hours ago reads as fresh, not "1 day old".
-* Per-addon control: send any addon back to Auctionator, or give it a different price type, on the Callers page.
+* Per-addon control: send any addon back to Auctionator, or give it a different price type, on the Callers page. Your installed addons are listed, and any other addon appears as soon as it asks for a price.
 * Forever Fishing: optionally take the 5% auction house cut off the prices it gets (off by default). No other addon is affected.
 
 ### Requirements
@@ -69,6 +69,7 @@ Open **Settings > AddOns > Pactolus**, or type `/pactolus`.
 ### Good to know
 
 * Only price, age and "has a price" lookups are changed. Auctionator's vendor, shopping-list and search functions go to Auctionator as before. Disenchant values come out in Midas prices too: Auctionator and MasterCraft work them out from material prices they ask for like any other. On the Callers page, "Auctionator (disenchant)" and "Reagent Search (crafting)" are Auctionator's own two requests.
+* Addons that read Auctionator's saved data directly instead of asking for a price (GoldSense and Auctionator PriceTracker, for example) are not affected.
 * Price lines drawn by Auctionator itself (for example inside another addon's tooltip) still show Auctionator's numbers; Pactolus cannot change those.
 * MasterCraft keeps its own record of per-version prices for suffix gear it has seen at the auction house, and prefers it. Set MasterCraft's "Prices from" to "Auctionator first" so it uses these prices instead of its own saved ones (suffix gear it has version prices for still uses its own).
 * Midas holds a price for an item until it is seen again, so a rarely listed item can show an old price. `/pactolus item` shows how old it is.
@@ -119,7 +120,7 @@ Colours: gold #E8B44A (the addon's chat colour), teal #2FA7B8, navy #14243A.
 * \[x] License (MIT), author name (goever), LICENSE file, in-game category, icon, GitHub repository and CurseForge project (ID 1868342, in the `.toc`) are done.
 * \[x] Packaging: the `Release` workflow's `curseforge` job asks CurseForge to package each tag (setup in `docs/RELEASING.md`); `.pkgmeta` keeps development files out.
 * \[ ] Paste section 2 into the project description whenever it changes (CurseForge has no API for it); check Relations (Midas required, Auctionator optional) and the AI-usage option.
-* \[ ] In-game acceptance (matrix V-010 to V-021): settings pages and persistence, the icon and Auctions grouping, MasterCraft showing Midas prices, the login message, each Midas/Auctionator combination.
+* \[ ] In-game acceptance (matrix V-010 to V-033): settings pages and persistence, the icon and Auctions grouping, MasterCraft showing Midas prices, the login message, each Midas/Auctionator combination.
 * \[ ] After a few clean days on Beta, tag a plain release (and call it 1.0.0).
 
 ## 6\. Source notes

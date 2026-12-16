@@ -20,6 +20,7 @@ run `pactolus-scope`. Work in the repo, never in the game's installed copy. No g
    changes what the user can observe.
 5. **New decision reason:** add it to `ns.REASONS`, a `REASON_*` locale line, and a counter assertion.
 6. **New Lua file:** list it in `Pactolus.toc` (load order matters) and in `FILES` at the top of `tests/run.lua`.
+   A rule or setting for one addon only goes in its own `CallerModule/` file (see `Registry.lua`), never in `Resolver`.
 7. No new globals (the write-trap test fails). No `pcall`-swallowed errors that hide a bug; guard only calls into
    other addons and the game.
 

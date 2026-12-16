@@ -42,10 +42,16 @@ local function newFrame(kind, template)
         return function(self) return self end
     end })
 end
-local function frameMethods(f)
+local frameMethods
+function frameMethods(f)
     function f.RegisterEvent(self, e) self.events[e] = true end
     function f.SetScript(self, name, fn) self.scripts[name] = fn end
-    function f.CreateFontString(self) return newFrame("FontString") end
+    function f.CreateFontString(self)
+        local fs = frameMethods(newFrame("FontString"))
+        if not rawget(self, "strings") then self.strings = {} end
+        self.strings[#self.strings + 1] = fs
+        return fs
+    end
     function f.Show(self) self.shown = true end
     function f.Hide(self) self.shown = false end
     function f.IsVisible(self) return self.shown end
@@ -309,14 +315,13 @@ local function v1() return _G.Auctionator.API.v1 end
 ---------------------------------------------------------------------------
 realPrint("Pactolus offline tests")
 
-test("every addon file parses as Lua 5.1", function()
-    for _, file in ipairs(FILES) do
-        local chunk, err = loadfile(file)
-        check(chunk, file .. ": " .. tostring(err))
-    end
-end)
-
 test("TOC lists exactly the files that exist and are tested", function()
+    local onDisk = {}
+    for name in ADDON_LUA_FILES:gmatch("[^\n]+") do onDisk[#onDisk + 1] = name end
+    local tested = {}
+    for _, name in ipairs(FILES) do tested[#tested + 1] = name end
+    table.sort(tested)
+    eq(table.concat(onDisk, ","), table.concat(tested, ","), "every .lua in the addon is listed and tested")
     local f = assert(io.open("Pactolus.toc", "r"))
     local toc = f:read("*a")
     f:close()
@@ -389,6 +394,11 @@ test("policy 'unlessStale' (default): stale Midas yields to a fresher Auctionato
     W.ns.db.staleDays = 7
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "not stale under a 7-day limit")
     W.ns.db.staleDays = 3
+    W.mData.lastSeen[100] = W.now - 3 * DAY
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "exactly at the limit is not stale")
+    W.mData.lastSeen[100] = W.now - 5 * DAY
+    W.aData.ages[100] = 5
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "equally old Auctionator: Midas")
     W.aData.ages[100] = 9                                                 -- Auctionator older than Midas
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "older Auctionator never replaces Midas")
 end)
@@ -459,6 +469,14 @@ test("price metric: default current, per-caller fair and live", function()
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 3900, "live")
     W.mData.live[100] = nil
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "live falls back to current")
+    -- Midas marks a reading that a later scan has overtaken: that one is not "the newest price"
+    W.mData.live[100] = { low = 600, time = W.now - 86400, current = false }
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "overtaken live reading is skipped")
+    W.mData.live[100] = { low = 3900, time = W.now, current = true }
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 3900, "current live reading is used")
+    W.mData.current[101] = nil
+    W.mData.live[101] = { low = 700, time = W.now, current = false }
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 101), 700, "with nothing else, the reading still answers")
     W.ns.SetCaller("Mastercraft", "metric", nil)
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "back to default")
 end)
@@ -573,6 +591,11 @@ test("age counts from Midas' exact scan time: hours-old data is not a day old", 
     -- a point 26 h old: still 1 day
     W.mData.intraday[100] = { { time = W.now - 26 * 3600 } }
     eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 1, "26 hours is 1 day")
+    -- a newer live reading counts as seen
+    W.mData.intraday[100] = nil
+    W.mData.live[100] = { low = 4000, time = W.now - 3600 }
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 0, "live reading an hour old")
+    W.mData.live[100] = nil
     -- a Midas without GetIntraday keeps the day count
     W.mData.intraday[100] = { { time = W.now - 3 * 3600 } }
     _G.MidasAPI.GetIntraday = nil
@@ -617,6 +640,7 @@ test("links: plain items route by id; a suffixed link without Midas data goes to
     eq(st.midas, 2, "midas count")
     eq(st.fallback, 1, "the suffixed link went to Auctionator: Midas has no such variant")
     eq(st.pass, 2, "pass count: the unknown class and the battle pet")
+    eq(st.asked, 5, "every price request is counted")
 end)
 
 local VARIANT = "|cff1eff00|Hitem:500::::::::|h[Robe of the Hierophant]|h|r"
@@ -637,7 +661,9 @@ test("suffix variants: Midas is asked for the variant key, never the base item",
     W.mData.current["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 555, W.now
     eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 555, "variant price from Midas")
     eq(v1().GetAuctionAgeByItemLink("Syndicator", VARIANT), 0, "variant age from Midas")
-    eq(v1().IsAuctionDataExactByItemLink("Syndicator", VARIANT), true)
+    W.aData.prices[500] = nil                                       -- Auctionator would now answer false
+    eq(v1().IsAuctionDataExactByItemLink("Syndicator", VARIANT), true, "exactness by link is routed")
+    W.aData.prices[500] = 111
     eq(v1().GetAuctionPriceByItemID("Syndicator", 500), 333, "by item ID stays the base item")
     local st = W.ns.session.Syndicator
     eq(st.midas, 2, "both price calls answered by Midas")
@@ -689,7 +715,6 @@ test("/pactolus item <variant link> shows the variant key and both sources", fun
     W.ns.HandleSlash("item " .. VARIANT)
     local out = table.concat(W.printed, "\n")
     check(out:find("gr:500:35", 1, true), "variant key shown: " .. out)
-    check(out:find("Any suffix", 1, true) and out:find("333", 1, true) == nil or out:find("Any suffix", 1, true), "any-suffix line shown: " .. out)
     check(out:find("Any suffix (cheapest of all variants): Auctionator", 1, true), "any-suffix line: " .. out)
     check(out:find("Syndicator: midas", 1, true), "decision for the caller shown: " .. out)
     eq(#W.errors, 0)
@@ -703,7 +728,7 @@ test("sanity guard: a freak low current price is lifted to the fair price", func
     W.mData.current[10], W.mData.fair[10], W.mData.lastSeen[10] = 100, 1000, W.now     -- 10% of fair: freak
     W.mData.current[11], W.mData.fair[11], W.mData.lastSeen[11] = 300, 1000, W.now     -- 30%: a real undercut
     W.mData.current[12], W.mData.lastSeen[12] = 5, W.now                                -- no fair price known
-    W.mData.current[13], W.mData.fair[13], W.mData.lastSeen[13] = 250, 1000, W.now     -- exactly 25%: not below
+    W.mData.current[13], W.mData.fair[13], W.mData.lastSeen[13] = 250, 1000, W.now     -- exactly 75% below: not more
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 10), 1000, "freak -> fair")
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 11), 300, "normal undercut kept")
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 12), 5, "no fair price: nothing to compare")
@@ -712,8 +737,14 @@ test("sanity guard: a freak low current price is lifted to the fair price", func
     W.ns.db.guard = false
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 10), 100, "guard off")
     W.ns.db.guard = true
-    W.ns.db.guardPercent = 50
+    W.ns.db.guardBelow = 50
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 11), 1000, "threshold is adjustable")
+    -- the number is the minus percent Midas shows: 135c against 207c is -35% below fair
+    W.mData.current[15], W.mData.fair[15], W.mData.lastSeen[15] = 135, 207, W.now
+    W.ns.db.guardBelow = 10
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 15), 207, "-35% is more than 10% below")
+    W.ns.db.guardBelow = 40
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 15), 135, "-35% is not more than 40% below")
     W.ns.SetCaller("Mastercraft", "metric", "fair")
     W.mData.fair[14], W.mData.current[14], W.mData.lastSeen[14] = 700, 10, W.now
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 14), 700, "fair metric untouched")
@@ -728,32 +759,49 @@ test("sanity guard: also applies to the live metric and to suffix variants", fun
 end)
 
 test("saved variables: guard settings repaired, greeting choice kept", function()
-    local ns = boot({ db = { guard = "yes", guardPercent = 5, welcome = false } })
+    local ns = boot({ db = { guard = "yes", guardBelow = 1, welcome = false } })
     eq(ns.db.guard, true)
-    eq(ns.db.guardPercent, ns.GUARD_MIN)
+    eq(ns.db.guardBelow, ns.GUARD_MIN)
     eq(ns.db.welcome, false, "a saved false is kept")
-    ns = boot({ db = { guardPercent = 500 } })
-    eq(ns.db.guardPercent, ns.GUARD_MAX)
-    ns = boot({ db = { guardPercent = "abc" } })
-    eq(ns.db.guardPercent, ns.DEFAULTS.guardPercent)
+    ns = boot({ db = { guardBelow = 500 } })
+    eq(ns.db.guardBelow, ns.GUARD_MAX)
+    ns = boot({ db = { guardBelow = "abc" } })
+    eq(ns.db.guardBelow, ns.DEFAULTS.guardBelow)
     eq(ns.db.welcome, true, "default on")
+end)
+
+test("saved variables: 'percent of fair' guard values are converted, behaviour unchanged", function()
+    local ns = boot({ db = { guardPercent = 10, highGuardPercent = 250 } })
+    eq(ns.db.guardBelow, 90, "10% of fair is 90% below it")
+    eq(ns.db.highGuardAbove, 150, "250% of fair is 150% above it")
+    eq(ns.db.guardPercent, nil, "old key removed")
+    eq(ns.db.highGuardPercent, nil, "old key removed")
+    ns = boot({ db = { guardPercent = 25, highGuardPercent = 300 } })
+    eq(ns.db.guardBelow, 75, "old default is the new default")
+    eq(ns.db.highGuardAbove, 200, "old default is the new default")
+    ns = boot({ db = { guardBelow = 30, guardPercent = 25, highGuardAbove = 40, highGuardPercent = 300 } })
+    eq(ns.db.guardBelow, 30, "a new value wins over a leftover old one")
+    eq(ns.db.highGuardAbove, 40)
+    ns = boot({ db = { guardPercent = "abc", highGuardPercent = "abc" } })
+    eq(ns.db.guardBelow, ns.DEFAULTS.guardBelow)
+    eq(ns.db.highGuardAbove, ns.DEFAULTS.highGuardAbove)
 end)
 
 test("misses: items Midas has no price for are listed, most asked first", function()
     boot()
     W.mData.current[20], W.mData.lastSeen[20] = 50, W.now                        -- has a price: not a miss
-    W.aData.prices[21] = 900                                                      -- Auctionator only
-    for _ = 1, 3 do v1().GetAuctionPriceByItemID("Mastercraft", 21) end
+    W.aData.prices[23] = 900                                                      -- Auctionator only
     v1().GetAuctionPriceByItemID("Mastercraft", 22)                               -- nobody has it
+    for _ = 1, 3 do v1().GetAuctionPriceByItemID("Mastercraft", 23) end
     v1().GetAuctionPriceByItemID("Mastercraft", 20)
     local list = W.ns.MissList()
     eq(#list, 2)
-    eq(list[1].id, 21); eq(list[1].n, 3); eq(list[1].auctionator, true)
+    eq(list[1].id, 23); eq(list[1].n, 3); eq(list[1].auctionator, true)
     eq(list[2].id, 22); eq(list[2].auctionator, false)
     W.printed = {}
     W.ns.HandleSlash("misses")
     local out = table.concat(W.printed, "\n")
-    check(out:find("x3", 1, true) and out:find("item 21", 1, true), "row shown: " .. out)
+    check(out:find("x3", 1, true) and out:find("item 23", 1, true), "row shown: " .. out)
     check(out:find("no price anywhere", 1, true), "nobody row shown: " .. out)
     W.ns.HandleSlash("misses clear")
     eq(#W.ns.MissList(), 0)
@@ -838,8 +886,8 @@ end)
 
 test("upper price guard: off by default; on, an inflated price is lowered to the fair price", function()
     boot()
-    W.mData.current[20], W.mData.fair[20], W.mData.lastSeen[20] = 9000, 1000, W.now    -- 900% of fair: inflated
-    W.mData.current[21], W.mData.fair[21], W.mData.lastSeen[21] = 3000, 1000, W.now    -- exactly 300%: not above
+    W.mData.current[20], W.mData.fair[20], W.mData.lastSeen[20] = 9000, 1000, W.now    -- +800% above fair: inflated
+    W.mData.current[21], W.mData.fair[21], W.mData.lastSeen[21] = 3000, 1000, W.now    -- exactly +200%: not more
     W.mData.current[22], W.mData.lastSeen[22] = 9000, W.now                             -- no fair price known
     eq(W.ns.db.highGuard, false, "off by default")
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 20), 9000, "off: untouched")
@@ -848,8 +896,14 @@ test("upper price guard: off by default; on, an inflated price is lowered to the
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 21), 3000, "boundary is strict")
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 22), 9000, "no fair price: nothing to compare")
     eq(W.ns.reasonCounts.highguard, 1, "counted")
-    W.ns.db.highGuardPercent = 200
+    W.ns.db.highGuardAbove = 100
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 21), 1000, "limit is adjustable")
+    -- the number is the plus percent Midas shows: 13c against 6c is above +100%, not above +150%
+    W.mData.current[23], W.mData.fair[23], W.mData.lastSeen[23] = 13, 6, W.now
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 23), 6, "more than 100% above")
+    W.ns.db.highGuardAbove = 150
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 23), 13, "not more than 150% above")
+    W.ns.db.highGuardAbove = 100
     W.ns.db.guard = false
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 20), 1000, "independent of the low-price guard")
     W.mData.live[20] = { low = 8000, time = W.now }
@@ -884,7 +938,7 @@ test("both price guards apply as soon as their setting changes, and routed calle
     eq(price(30), 9000)
     change("highGuard", true)
     eq(price(30), 1000, "upper guard on")
-    change("highGuardPercent", 1000)
+    change("highGuardAbove", 900)
     eq(price(30), 9000, "limit raised above the price")
     change("highGuard", false)
     eq(price(31), 1000)
@@ -896,15 +950,15 @@ test("both price guards apply as soon as their setting changes, and routed calle
 end)
 
 test("saved variables: upper guard settings repaired", function()
-    local ns = boot({ db = { highGuard = "yes", highGuardPercent = 99999 } })
+    local ns = boot({ db = { highGuard = "yes", highGuardAbove = 99999 } })
     eq(ns.db.highGuard, false)
-    eq(ns.db.highGuardPercent, 1000)
-    ns = boot({ db = { highGuard = true, highGuardPercent = 3 } })
+    eq(ns.db.highGuardAbove, 900)
+    ns = boot({ db = { highGuard = true, highGuardAbove = 3 } })
     eq(ns.db.highGuard, true)
-    eq(ns.db.highGuardPercent, 150)
+    eq(ns.db.highGuardAbove, 10)
 end)
 
-test("status shows the guard; help lists the new commands", function()
+test("status shows the guard; help lists every command", function()
     local ns = boot()
     W.printed = {}
     ns.HandleSlash("status")
@@ -912,7 +966,9 @@ test("status shows the guard; help lists the new commands", function()
     W.printed = {}
     ns.HandleSlash("nonsense")
     local out = table.concat(W.printed, "\n")
-    check(out:find("misses", 1, true) and out:find("welcome", 1, true), "help lists misses and welcome")
+    for _, cmd in ipairs({ "callers", "status", "item", "on | off", "misses", "welcome" }) do
+        check(out:find("/pactolus " .. cmd, 1, true), "help lists " .. cmd .. ": " .. out)
+    end
 end)
 
 test("variant fallback: old variant data yields to a fresher any-suffix price", function()
@@ -1172,6 +1228,12 @@ test("callers page: Auctionator's own two callers are named for what they are", 
     eq(ns.CallerLabel("Auctionator"), "Auctionator (disenchant)")
     eq(ns.CallerLabel("Reagenziensuche"), "Reagenziensuche (crafting)")
     eq(ns.CallerLabel("Mastercraft"), "Mastercraft")
+    local onPage = {}
+    for _, fr in ipairs(W.frames) do
+        for _, fs in ipairs(rawget(fr, "strings") or {}) do if rawget(fs, "text") then onPage[fs.text] = true end end
+    end
+    check(onPage["Auctionator (disenchant)"], "the page uses the label")
+    check(onPage["Reagenziensuche (crafting)"], "the page uses the label")
 end)
 
 test("READY: more callers than can be tracked falls back to telling every routed caller", function()
@@ -1236,15 +1298,26 @@ test("listen-only callers are relayed updates but not listed as callers", functi
     check(W.ns.db.callers["Reagent search"] == nil, "still not recorded")
 end)
 
-test("changing a setting notifies routed callers", function()
-    boot()
-    local mc = 0
+test("changing a caller, resetting or switching on tells routed callers", function()
+    local ns = boot()
+    local mc, other = 0, 0
     v1().RegisterForDBUpdate("Mastercraft", function() mc = mc + 1 end)
-    runTimers()
-    mc = 0
-    W.ns.SetCaller("Mastercraft", "metric", "fair")
-    runTimers()
-    eq(mc, 1)
+    v1().RegisterForDBUpdate("OneForAll", function() other = other + 1 end)
+    local function after(action)
+        runTimers()
+        mc, other = 0, 0
+        action()
+        runTimers()
+        return mc, other
+    end
+    local a, b = after(function() ns.SetCaller("Mastercraft", "metric", "fair") end)
+    eq(a, 1, "the changed caller, once"); eq(b, 1, "and the other routed callers")
+    a, b = after(function() ns.ResetCallers() end)
+    eq(a, 1, "reset"); eq(b, 1, "reset")
+    a = after(function() ns.HandleSlash("off") end)
+    eq(a, 0, "off: nothing is relayed")
+    a, b = after(function() ns.HandleSlash("on") end)
+    eq(a, 1, "on"); eq(b, 1, "on")
 end)
 
 test("secret callerIDs pass through untouched", function()
@@ -1270,24 +1343,27 @@ test("saved variables: junk is repaired, a saved false is respected", function()
     eq(db.callers.a.seen, nil)
     eq(db.callers.b, nil)
     eq(db.callers[5], nil)
+    ns = boot({ db = { metric = "bogus", policy = "bogus", callers = { a = { metric = "bogus", addon = "x" } } } })
+    eq(ns.db.metric, "current", "an unknown string is repaired too")
+    eq(ns.db.policy, "unlessStale")
+    eq(ns.db.callers.a.metric, nil)
+    eq(ns.db.callers.a.addon, "x", "a good value is kept")
+
+    ns = boot({ db = { defaultMode = "auctionator", policy = "freshest", metric = "live" } })
+    eq(ns.db.defaultMode, "auctionator", "saved choices survive the repair")
+    eq(ns.db.policy, "freshest")
+    eq(ns.db.metric, "live")
 end)
 
 test("auto-recorded callers are capped", function()
     local ns = boot()
+    local long = string.rep("x", ns.MAX_ID_LENGTH + 1)
+    eq((ns.Route(long)), "current", "an overlong id is still routed")
+    check(ns.db.callers[long] == nil, "overlong id not recorded")
     for i = 1, 100 do ns.Route("Caller" .. i) end
     local n = 0
     for _ in pairs(ns.db.callers) do n = n + 1 end
-    check(n <= ns.MAX_CALLERS, "cap: " .. n)
-    check(ns.Route(string.rep("x", 100)) ~= nil or true)
-    check(ns.db.callers[string.rep("x", 100)] == nil, "overlong id not recorded")
-end)
-
-test("no Auctionator and no Midas: loads quietly, nothing wrapped", function()
-    local ns = boot({ noAuctionator = true, noMidas = true, db = { standalone = false } })
-    eq(ns.IsInstalled(), false)
-    ns.HandleSlash("status")
-    ns.HandleSlash("item 100")
-    eq(#W.errors, 0, "no errors")
+    eq(n, ns.MAX_CALLERS, "cap")
 end)
 
 test("Auctionator without Midas: everything passes through", function()
@@ -1361,7 +1437,7 @@ test("standalone: update callbacks still fire when Midas reports new prices", fu
     boot({ noAuctionator = true })
     local calls = 0
     v1().RegisterForDBUpdate("Mastercraft", function() calls = calls + 1 end)
-    W.ns.NotifyListeners()
+    W.mData.fire("SCAN_COMPLETE")
     runTimers()
     eq(calls, 1)
 end)
@@ -1387,6 +1463,11 @@ test("standalone: Midas loading after Pactolus brings the stand-in up", function
     W.items.classes[100] = 0
     W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
+    local calls = 0
+    v1().RegisterForDBUpdate("Mastercraft", function() calls = calls + 1 end)
+    W.mData.fire("SCAN_COMPLETE")
+    runTimers()
+    eq(calls, 1, "and its events are hooked")
     -- or at login, when no later addon load event came
     ns = boot({ noAuctionator = true, noMidas = true })
     _G.MidasAPI = makeMidas(W.mData)
@@ -1418,13 +1499,10 @@ test("callers: without a real Auctionator every source is Midas and the page say
     eq(source1.text, "Default (Midas)")
 end)
 
-test("standalone: never replaces a real Auctionator, and the setting turns it off", function()
+test("standalone: never replaces a real Auctionator", function()
     local ns = boot()
     eq(ns.standalone, false)
     eq(_G.Auctionator.PactolusStandalone, nil, "the real table is untouched")
-    ns = boot({ noAuctionator = true, db = { standalone = false } })
-    eq(ns.standalone, false)
-    eq(rawget(_G, "Auctionator"), nil)
 end)
 
 test("standalone: the real Auctionator loading later takes over from the stand-in", function()
@@ -1436,6 +1514,9 @@ test("standalone: the real Auctionator loading later takes over from the stand-i
     eq(#ns.wrapped, 7)
     W.aData.prices[200], W.aData.ages[200] = 700, 1
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 200), 700, "falls back to the real Auctionator again")
+    W.aData.prices[100] = 5000
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "the real Auctionator's functions are wrapped")
 end)
 
 test("standalone: status says so, and only the stand-in global is written", function()
@@ -1482,13 +1563,22 @@ test("options: category, settings, dropdowns, slider and Callers page register",
         keys[s.key] = true
         eq(s.tbl, s.key == "ahCut" and ns.db.modules.ForeverFishing or ns.db, "bound to the saved table")
     end
-    for _, k in ipairs({ "enabled", "defaultMode", "metric", "policy", "staleDays", "guard", "guardPercent", "highGuard", "highGuardPercent", "variantFallback", "variantStaleDays", "standalone", "welcome" }) do check(keys[k], k) end
+    for _, k in ipairs({ "enabled", "defaultMode", "metric", "policy", "staleDays", "guard", "guardBelow", "highGuard", "highGuardAbove", "variantFallback", "variantStaleDays", "standalone", "welcome" }) do check(keys[k], k) end
     eq(#log.sliders, 4, "stale days, both guard percents and variant days sliders")
-    eq(log.sliders[2].lo, 10)
+    eq(log.sliders[2].lo, 5)
     eq(log.sliders[2].hi, 90)
-    eq(log.sliders[3].lo, 150)
-    eq(log.sliders[3].hi, 1000)
+    eq(log.sliders[3].lo, 10)
+    eq(log.sliders[3].hi, 900)
     eq(#log.dropdowns, 3)
+    eq(log.checkboxes, 7, "seven checkboxes, ForeverFishing's included")
+    for i, set in ipairs({ ns.MODES, ns.METRICS, ns.POLICIES }) do
+        local offered, wanted = {}, {}
+        for _, choice in ipairs(log.dropdowns[i]) do offered[#offered + 1] = choice.value end
+        for value in pairs(set) do wanted[#wanted + 1] = value end
+        table.sort(offered)
+        table.sort(wanted)
+        eq(table.concat(offered, ","), table.concat(wanted, ","), "dropdown " .. i .. " offers every valid value")
+    end
     eq(log.slider.lo, 1)
     eq(log.slider.hi, 30)
     check(log.canvas, "Callers canvas registered")
@@ -1543,12 +1633,51 @@ test("callers page: refresh, cycle source and price, reset", function()
     eq(ns.db.callers.ForeverFishing.metric, "current")
     metric1.scripts.OnClick(metric1)
     eq(ns.db.callers.ForeverFishing.metric, "fair")
+    eq(metric1.text, ns.L.METRIC_FAIR, "the button shows the choice")
     -- reset needs two clicks
     local reset = buttons[#buttons]
     reset.scripts.OnClick(reset)
     eq(ns.db.callers.ForeverFishing.metric, "fair", "first click only arms")
     reset.scripts.OnClick(reset)
     eq(ns.db.callers.ForeverFishing.metric, nil, "second click resets")
+    eq(metric1.text, string.format(ns.L.DEFAULT_FMT, ns.L.METRIC_CURRENT), "and the page redraws")
+end)
+
+test("callers page: rows show each caller's name and counts, and Next / Previous page through them", function()
+    local ns = boot({ settings = true })
+    for i = 1, 8 do v1().GetAuctionPriceByItemID("New" .. i, 1) end
+    local f = W.settingsLog.canvas
+    f.scripts.OnShow(f)
+    -- the first string of each visible row frame is the caller's name, the second its counters
+    local function shown()
+        local names, stats = {}, {}
+        for _, fr in ipairs(W.frames) do
+            local strings = rawget(fr, "strings")
+            if fr.kind == "Frame" and strings and #strings == 2 and fr.shown then
+                names[#names + 1], stats[#stats + 1] = fr.strings[1].text, fr.strings[2].text
+            end
+        end
+        return names, stats
+    end
+    local prev, nxt
+    for _, fr in ipairs(W.frames) do
+        if fr.text == ns.L.PREV then prev = fr elseif fr.text == ns.L.NEXT then nxt = fr end
+    end
+    local names, stats = shown()
+    eq(#names, 10, "a full first page")
+    eq(names[1], "ForeverFishing  " .. ns.L.NOT_SEEN)
+    eq(names[3], "New1")
+    eq(stats[1], "", "never asked: no counters")
+    eq(stats[3], string.format(ns.L.STATS_FMT, 1, 0, 0, 0))
+    eq(prev.enabled, false)
+    nxt.scripts.OnClick(nxt)
+    names = shown()
+    eq(#names, 2, "the last two of twelve callers on page two")
+    eq(names[1], "OneForAll  " .. ns.L.NOT_SEEN)
+    eq(names[2], "Syndicator  " .. ns.L.NOT_SEEN)
+    eq(nxt.enabled, false)
+    prev.scripts.OnClick(prev)
+    eq(#(shown()), 10, "back on page one")
 end)
 
 test("slash commands run without errors and print something useful", function()
@@ -1582,15 +1711,24 @@ end)
 
 test("no hard-coded user text outside Locale.lua", function()
     for _, file in ipairs({ "Options.lua", "Commands.lua" }) do
-        local f = assert(io.open(file, "r"))
-        local src = f:read("*a")
-        f:close()
-        -- every ns.Print / SetText argument must come from L or be a format of L values
-        for lit in src:gmatch('ns%.Print%("([^"]*)"%)') do
-            error(file .. " prints a literal: " .. lit)
-        end
-        for lit in src:gmatch(':SetText%("([^"]+)"%)') do
-            error(file .. " sets a literal: " .. lit)
+        for line in io.lines(file) do
+            local code = line:gsub("%-%-.*$", "")
+            -- any literal holding two words is prose (slash command syntax aside)
+            for _, pattern in ipairs({ '"([^"]*)"', "'([^']*)'" }) do
+                for lit in code:gmatch(pattern) do
+                    if not lit:find("/pactolus", 1, true) and lit:find("%a%a+ +%a%a+") then
+                        error(file .. " holds user text: " .. lit)
+                    end
+                end
+            end
+            -- and a single word handed straight to the screen
+            for _, call in ipairs({ "ns%.Print%(", ":SetText%(", ":AddLine%(" }) do
+                local lit = code:match(call .. "%s*[\"']([^\"']*)")
+                if lit and lit:find("%a%a") and not lit:find("/pactolus", 1, true)
+                    and not lit:find("Midas:", 1, true) and not lit:find("Auctionator:", 1, true) then
+                    error(file .. " shows a literal: " .. lit)
+                end
+            end
         end
     end
 end)
@@ -1742,6 +1880,8 @@ test("callers: known addons are listed when installed, others when they ask", fu
         return table.concat(out, ",")
     end
     eq(ids(), "ForeverFishing", "only what is installed")
+    v1().GetAuctionPriceByItemID("ForeverFishing", 1)
+    eq(ids(), "ForeverFishing", "listed once after it asks")
     v1().GetAuctionPriceByItemID("SomeAddon", 1)
     v1().GetAuctionAgeByItemID("Jettison", 1)
     eq(ids(), "ForeverFishing,Jettison,SomeAddon", "and whoever asks")

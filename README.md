@@ -14,8 +14,8 @@ Named after the river whose golden sands gave Midas his gold, and the river he w
 - Price type: current lowest (default), fair market, live, or quick sell (Midas's price for selling fast).
 - Fallback rule: Midas unless its data is older than a limit you set *and* Auctionator's is newer. "Always Midas" and "newest data wins" are also available.
 - Random-suffix gear ("of the Beast") is priced per variant: the key comes from Auctionator when it is installed, otherwise from the suffix in the item's name. A variant whose Midas data is old uses the any-suffix price instead.
-- Sanity guard: a freak low price (a 1c listing, a typo) is replaced by Midas's fair price.
-- Upper price guard (off by default): a price far above Midas's fair price is replaced by the fair price.
+- Sanity guard: a price more than 75% below Midas's fair price (a 1c listing, a typo) is replaced by the fair price (adjustable).
+- Upper price guard (off by default): a price more than 200% above Midas's fair price is replaced by the fair price (adjustable).
 - Works without Auctionator: the other addons then get an Auctionator-compatible price service backed by Midas alone, so their Auctionator options stay switched on.
 - Per-addon control on the Callers page: send any addon back to Auctionator, or give it its own price type. Installed addons and any addon that asks for a price are listed, as soon as it asks, with the addon's folder name when it asks under another one.
 - Forever Fishing: optionally take the 5% auction house cut off the prices it gets (Settings > AddOns > Pactolus > ForeverFishing, off by default). No other addon is affected.
@@ -47,6 +47,7 @@ Open **Settings > AddOns > Pactolus**, or type `/pactolus`.
 ## Good to know
 
 - Only price, age and "is exact" lookups are changed. Auctionator's vendor, shopping-list and search functions go to Auctionator as before. Disenchant values come out in Midas prices too: Auctionator and MasterCraft work them out from material prices they ask for like any other. On the Callers page, "Auctionator (disenchant)" and "Reagent Search (crafting)" are Auctionator's own two requests.
+- Addons that read Auctionator's saved data directly instead of asking for a price (GoldSense and Auctionator PriceTracker, for example) are not affected.
 - Price lines that Auctionator draws itself (for example inside another addon's tooltip) still show Auctionator's numbers.
 - MasterCraft keeps its own per-version prices for suffix gear it has seen at the auction house and prefers them. Its "Prices from" setting also decides whether Auctionator or its own book wins.
 - OneForAll uses its own scan while it is under 3 days old, whatever its pricing setting says.

@@ -15,10 +15,11 @@ ns.MODES = { midas = true, auctionator = true }
 ns.METRICS = { current = true, fair = true, live = true, quick = true }
 ns.POLICIES = { midasFirst = true, unlessStale = true, freshest = true }
 ns.STALE_MIN, ns.STALE_MAX = 1, 30
--- sanity guard: a current/live price below this share of Midas' fair price is replaced by the fair price
-ns.GUARD_MIN, ns.GUARD_MAX = 10, 90
--- upper guard (opt-in): a current/live/quick price above this share of the fair price is replaced by the fair price
-ns.HIGH_GUARD_MIN, ns.HIGH_GUARD_MAX = 150, 1000
+-- Both guards count in percent away from Midas' fair price, the way Midas' tooltip says it ("35% below fair").
+-- sanity guard: a price more than guardBelow percent under the fair price is replaced by the fair price
+ns.GUARD_MIN, ns.GUARD_MAX = 5, 90
+-- upper guard (opt-in): a price more than highGuardAbove percent over the fair price is replaced by the fair price
+ns.HIGH_GUARD_MIN, ns.HIGH_GUARD_MAX = 10, 900
 ns.MAX_MISSES = 300
 
 ns.DEFAULTS = {
@@ -28,9 +29,9 @@ ns.DEFAULTS = {
     policy = "unlessStale",
     staleDays = 3,
     guard = true,
-    guardPercent = 25,
+    guardBelow = 75,
     highGuard = false,
-    highGuardPercent = 300,
+    highGuardAbove = 200,
     variantFallback = true,
     variantStaleDays = 7,
     standalone = true,
@@ -100,6 +101,16 @@ end
 ---------------------------------------------------------------------------
 -- Saved variables
 ---------------------------------------------------------------------------
+-- a whole number within [min, max]; anything unusable gives the default
+local function whole(value, min, max, default)
+    value = tonumber(value)
+    if not value or value ~= value then return default end
+    value = math.floor(value)
+    if value < min then return min end
+    if value > max then return max end
+    return value
+end
+
 local function sanitize(db)
     local D = ns.DEFAULTS
     if type(db.enabled) ~= "boolean" then db.enabled = D.enabled end
@@ -118,20 +129,16 @@ local function sanitize(db)
     if type(db.guard) ~= "boolean" then db.guard = D.guard end
     if type(db.welcome) ~= "boolean" then db.welcome = D.welcome end
     if type(db.standalone) ~= "boolean" then db.standalone = D.standalone end
-    local pct = tonumber(db.guardPercent)
-    if not pct or pct ~= pct then pct = D.guardPercent end
-    pct = math.floor(pct)
-    if pct < ns.GUARD_MIN then pct = ns.GUARD_MIN end
-    if pct > ns.GUARD_MAX then pct = ns.GUARD_MAX end
-    db.guardPercent = pct
+    -- up to 0.1.6 alpha 4 both were saved as a percent OF fair; convert once, so the guards act as before
+    if db.guardBelow == nil and tonumber(db.guardPercent) then db.guardBelow = 100 - tonumber(db.guardPercent) end
+    if db.highGuardAbove == nil and tonumber(db.highGuardPercent) then
+        db.highGuardAbove = tonumber(db.highGuardPercent) - 100
+    end
+    db.guardPercent, db.highGuardPercent = nil, nil
+    db.guardBelow = whole(db.guardBelow, ns.GUARD_MIN, ns.GUARD_MAX, D.guardBelow)
 
     if type(db.highGuard) ~= "boolean" then db.highGuard = D.highGuard end
-    local high = tonumber(db.highGuardPercent)
-    if not high or high ~= high then high = D.highGuardPercent end
-    high = math.floor(high)
-    if high < ns.HIGH_GUARD_MIN then high = ns.HIGH_GUARD_MIN end
-    if high > ns.HIGH_GUARD_MAX then high = ns.HIGH_GUARD_MAX end
-    db.highGuardPercent = high
+    db.highGuardAbove = whole(db.highGuardAbove, ns.HIGH_GUARD_MIN, ns.HIGH_GUARD_MAX, D.highGuardAbove)
 
     if type(db.variantFallback) ~= "boolean" then db.variantFallback = D.variantFallback end
     local vdays = tonumber(db.variantStaleDays)

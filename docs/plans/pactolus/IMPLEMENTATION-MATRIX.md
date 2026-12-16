@@ -2,7 +2,7 @@
 
 - Requirements: [REQUIREMENTS.md](REQUIREMENTS.md)
 - Integration owner: Claude (single agent)
-- Updated: 2026-12-13
+- Updated: 2026-12-16
 - Evidence directory: `tests/` (offline harness); in-game evidence none yet
 - Upkeep: Tier 3 (see `AGENTS.md`): update rows, validation evidence and the resume checkpoint after every slice and before handoff
 
@@ -12,7 +12,7 @@
 |---|---|---|---|---|---|---|---|---|
 | IMP-001 | REQ-001, 002, 003, 004, 005, 008, 009, 011 | forever | S01: a routed `callerID` gets the Midas price/age/exactness by the chosen metric and policy; Auctionator is the fallback; everything else passes through | none | Claude | `Core.lua`, `Resolver.lua`, `Wrapper.lua` | implemented | V-001, V-002; V-010 (in game) |
 | IMP-002 | REQ-006 | forever | S02: Midas scan/import/server events and setting changes fire the `RegisterForDBUpdate` callbacks of routed callers, coalesced and trapped | IMP-001 | Claude | `Wrapper.lua` | implemented | V-002; V-011 and Q-003 (in game) |
-| IMP-003 | REQ-007, 011 | forever | S03: native Settings category (11 settings, REQ-007) and Callers canvas subcategory with per-caller source/price cycling, paging, reset | IMP-001 | Claude | `Options.lua` | implemented | V-002 (stub smoke only); V-012 (in game) |
+| IMP-003 | REQ-007, 011 | forever | S03: native Settings category (13 settings, REQ-007) and Callers canvas subcategory with per-caller source/price cycling, paging, reset | IMP-001 | Claude | `Options.lua` | implemented | V-002 (stub smoke only); V-012 (in game) |
 | IMP-004 | REQ-010 | forever | S04: `/pactolus`, `callers`, `status`, `item`, `misses`, `welcome`, `on`, `off` | IMP-001, IMP-003 | Claude | `Commands.lua` | implemented | V-002; V-013 (in game) |
 | IMP-005 | REQ-012 | forever | S05: complete enUS catalog, fallback, locale registration | none | Claude | `Locale.lua` | implemented | V-002; translations: none shipped |
 | IMP-006 | REQ-013 | forever | S06: controller assessment recorded; stock controls only | IMP-003 | Claude | `docs/plans/pactolus/REQUIREMENTS.md` | implemented (assessment only) | V-014 (not run) |
@@ -35,6 +35,7 @@
 | IMP-022 | REQ-031, REQ-032 | forever | S22: caller labels; login server-price relay | IMP-011 | Claude | `Core.lua`, `Options.lua`, `Wrapper.lua`, `Locale.lua`, `tests/run.lua` | implemented | V-026 (offline); V-027 (in game) |
 | IMP-023 | REQ-033, REQ-034, REQ-035 | forever | S23: `CallerModule/` registry, schema 2, ForeverFishing AH cut and native page, detected-caller listing | IMP-003 | Claude | `CallerModule/*`, `Core.lua`, `Wrapper.lua`, `Options.lua`, `Commands.lua`, `Locale.lua`, `Pactolus.toc`, `tools/check_release.py`, `tests/run.lua` | implemented | V-028 (offline); V-029 (in game) |
 | IMP-024 | REQ-036 | forever | S24: caller attribution from the stack; live redraw of the Callers page | IMP-023 | Claude | `Core.lua`, `Options.lua`, `Commands.lua`, `Locale.lua`, `tests/run.lua` | implemented | V-030 (offline); V-031 (in game) |
+| IMP-025 | REQ-015, REQ-030 | forever | S25: guards set as percent below / above fair, saved values converted (DEC-030) | IMP-023 | Claude | `Core.lua`, `Resolver.lua`, `Options.lua`, `Commands.lua`, `Locale.lua`, `tests/run.lua` | implemented | V-032 (offline); V-033 (in game) |
 
 Statuses: `planned`, `in progress`, `implemented`, `verified`, `blocked`, `deferred`, `superseded`. `Implemented` does not mean acceptance passed; `verified` requires evidence for that row's criteria and selected targets. No row is `verified`: nothing has run in the game. A row stays `implemented` until its V rows pass in game; a code change that affects what a pass proved sets that V row to `stale`.
 
@@ -70,6 +71,8 @@ Statuses: `planned`, `in progress`, `implemented`, `verified`, `blocked`, `defer
 | V-029 | REQ-033 to REQ-035 / S23 | forever, build unknown | in-game | n/a | Acceptance list in `caller-modules/M1-caller-modules.md` | not run | not run |
 | V-030 | REQ-036 / S24 | none (stubbed Lua 5.1 via lupa) | offline unit | 0.1.6 alpha 4 tree (on 103d259) | `python -I tests/run_tests.py`: 93 passed, 0 failed; `check_release.py` passed | pass | 2026-12-16 |
 | V-031 | REQ-036 / S24 | forever, build unknown | in-game | n/a | `/pactolus status` names the addon for a caller whose ID differs; `debugstack` output form on Forever is assumed | not run | not run |
+| V-032 | REQ-015, REQ-030 / S25 | none (stubbed Lua 5.1 via lupa) | offline unit | beta 1 prep tree on 8cc266a, uncommitted | `python -I tests/run_tests.py`: 93 passed, 0 failed; 4 mutations (both comparisons, both conversions) each failed a test; `check_release.py --tag v0.1.6-beta1` passed | pass | 2026-12-16 |
+| V-033 | REQ-015, REQ-030 / S25 | forever, build unknown | in-game | n/a | Sliders read -N% and +N%; a saved 10% low guard shows as -90%; a price guards once it is further from fair than the slider | not run | not run |
 
 Owner testing note (2026-12-13, DEC-022): Colin reports basic in-game use of beta 4 with Midas and Auctionator each toggled on and off, no Lua errors and nothing unexpected. No per-row evidence was recorded, so V-010 to V-021 keep the status "not run" and no IMP row is `verified`.
 
@@ -88,27 +91,24 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
 
 ## Resume checkpoint
 
-- Updated by / at: Claude, 2026-12-13
+- Updated by / at: Claude, 2026-12-16
 - Repository / branch: `go-colin/Pactolus`, `main`
-- Exact HEAD revision: f1f0285 (merge of the beta 4 release; tags `v0.1.4-beta1` to `-beta4` are on origin)
-- Working tree: uncommitted 0.1.5 prep on top of f1f0285: version 0.1.5 (`Pactolus.toc`, `Core.lua`), `CHANGELOG.md` (aggregate), `docs/CHANGELOG-HISTORY.md`, S18 (`Resolver.lua`, `Core.lua`, `tests/run.lua`), `README.md`, `docs/release/CURSEFORGE.md` (incl. Colin's AI disclaimer and the new project name), `docs/RELEASING.md`, `.github/workflows/release.yml`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `AGENTS.md`, `.claude/skills/pactolus-release/SKILL.md`, plans (`first-release/`, REQUIREMENTS, this file)
-- Last completed slice: S18 (IMP-018, REQ-025), implemented; not run here
-- Last verified state: nothing re-run since the beta 4 tree. V-001, V-002 and V-005 are stale (CI reruns them); V-022 not run (no Python on this machine); owner basic testing noted under the V table (DEC-022), no per-row evidence
-- Current slice and pending edits (2026-12-16): S21 and S22 implemented and released as 0.1.6 alpha 2 (`v0.1.6-alpha2`, pre-release); next action: in-game checks V-025 and V-027
-- Next executable action: Colin installs 0.1.6 alpha 2 and reports V-025 and V-027
-- 2026-12-16: 0.1.6 alpha 3 (`v0.1.6-alpha3`, pre-release) ships the quick-only `SCAN_STOPPED` relay and S23 (caller modules, IMP-023). Then 0.1.6 alpha 4 (`v0.1.6-alpha4`): S24. Next: Colin installs alpha 4 and reports V-029 and V-031
+- Exact HEAD revision: 8cc266a (`v0.1.6-alpha4`)
+- Working tree: clean once the `v0.1.6-beta1` release commit is made
+- Current slice: none; S19 to S25 are released in 0.1.6 beta 1
+- Next executable action: Colin tests beta 1 in game (V-025, V-027, V-029, V-031, V-033; Quick Scan and aborted scan not yet tested)
+- Last verified state: V-032 (93 tests) and `check_release.py --tag v0.1.6-beta1`. In game (Colin, 2026-12-16, alpha 4): quick sell works and GearWise was listed on the Callers page by itself; the guards behaved as percent of fair, which led to DEC-030; the reworked guards are not run
 - Open questions / blockers: Q-002 (Midas-native callers default), Q-003 answered (DEC-025), Q-004 (testing route), Q-005 (locales)
-- Decisions to retain: DEC-001 to DEC-022 (REQUIREMENTS.md)
+- Decisions to retain: DEC-001 to DEC-030 (REQUIREMENTS.md)
 - Testing choice: pending (Witchcraft vs UIForever); ask when in-game testing starts
 - Controller assessment: REQ-013 recorded; stock controls; hardware not run
 - Options/localization: REQ-007, 011, 012 implemented; enUS only; no linguistic review; in-game menu discovery and persistence not run
-- Read next: `AGENTS.md`, REQUIREMENTS.md (Decisions, Open questions), `beta3/README.md`, `Resolver.lua`, `Wrapper.lua`, `tests/run.lua`
-- Drift since verification: code changed for REQ-025 (`Resolver.lua`, `Core.lua`, `tests/run.lua`) and the version moved to 0.1.5, so V-001, V-002 and V-005 are stale until CI reruns them
+- Read next: `AGENTS.md`, REQUIREMENTS.md (Decisions, Open questions), `caller-modules/M1-caller-modules.md`, `CallerModule/`, `Wrapper.lua`, `tests/run.lua`
 
 ## Coverage reconciliation
 
-- Requirements missing matrix rows: none (REQ-001 to REQ-025; REQ-008 superseded by REQ-022)
-- Implemented requirements awaiting acceptance: every active REQ (in-game checks V-010 to V-021 and V-023; the owner's basic testing is noted but not recorded per row)
+- Requirements missing matrix rows: none (REQ-001 to REQ-036; REQ-008 superseded by REQ-022)
+- Implemented requirements awaiting acceptance: every active REQ (in-game checks V-010 to V-021, V-023, V-025, V-027, V-029 and V-031; the owner's basic testing is noted but not recorded per row)
 - Unresolved target-specific gaps: forever: Q-003; suffix gear for by-ID callers (out of scope, see above)
 - Remaining requested work: none beyond in-game acceptance
 
@@ -144,3 +144,6 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
 - 0.1.6 alpha 2 (2026-12-16): Quick Scan relay, quick sell price, opt-in upper guard, caller labels, login server-price relay (REQ-028 to REQ-032, DEC-026, DEC-027, S21, S22). 83 tests pass offline; in game: not run.
 - 0.1.6 alpha 3 (2026-12-16): caller modules and the ForeverFishing AH cut (REQ-033 to REQ-035, DEC-028, S23); aborted or failed full and price scans are no longer relayed. 91 tests pass offline; in game: not run (V-029).
 - 0.1.6 alpha 4 (2026-12-16): caller attribution and live Callers page (REQ-036, DEC-029, S24). 93 tests pass offline; in game: not run (V-031).
+- 0.1.6 beta 1 (2026-12-16, released as pre-release `v0.1.6-beta1`): aggregate changelog of alphas 1 to 4; documentation brought up to date; offline test suite audited and tightened.
+- 0.1.6 beta 1 fix (2026-12-16): guards reworded and reworked as percent below / above fair (DEC-030, S25). 93 tests pass offline; in game: not run (V-033).
+- 0.1.6 beta 1 fix (2026-12-16): the live price choice skips a reading Midas marks as overtaken (`current = false`). 93 tests pass offline; in game: not run (V-033).

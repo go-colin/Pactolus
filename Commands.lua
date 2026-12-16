@@ -51,8 +51,8 @@ local function printStatus()
     end
     if #parts > 0 then ns.Print(string.format(L.STATUS_REASONS, table.concat(parts, ", "))) end
 
-    ns.Print(string.format(L.STATUS_GUARD, enabledText(db.guard), db.guardPercent, ns.guardHits))
-    ns.Print(string.format(L.STATUS_HIGH_GUARD, enabledText(db.highGuard), db.highGuardPercent,
+    ns.Print(string.format(L.STATUS_GUARD, enabledText(db.guard), db.guardBelow, ns.guardHits))
+    ns.Print(string.format(L.STATUS_HIGH_GUARD, enabledText(db.highGuard), db.highGuardAbove,
         ns.reasonCounts.highguard or 0))
     ns.Print(string.format(L.STATUS_VARIANT, enabledText(db.variantFallback), db.variantStaleDays, ns.variantHits))
 

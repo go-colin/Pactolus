@@ -329,30 +329,30 @@ function ns.BuildOptions()
     Settings.CreateCheckbox(category, guard, L.OPT_GUARD_TIP)
 
     if Settings.CreateSlider and Settings.CreateSliderOptions then
-        local pct = addSetting("GUARD_PERCENT", "guardPercent", Settings.VarType.Number, L.OPT_GUARD_PERCENT, D.guardPercent)
+        local pct = addSetting("GUARD_BELOW", "guardBelow", Settings.VarType.Number, L.OPT_GUARD_BELOW, D.guardBelow)
         local pctOptions = Settings.CreateSliderOptions(ns.GUARD_MIN, ns.GUARD_MAX, 5)
         local mixin = _G.MinimalSliderWithSteppersMixin
         if pctOptions.SetLabelFormatter and mixin and mixin.Label then
             pcall(pctOptions.SetLabelFormatter, pctOptions, mixin.Label.Right, function(value)
-                return string.format(L.PERCENT_FMT, value)
+                return string.format(L.BELOW_FMT, value)
             end)
         end
-        Settings.CreateSlider(category, pct, pctOptions, L.OPT_GUARD_PERCENT_TIP)
+        Settings.CreateSlider(category, pct, pctOptions, L.OPT_GUARD_BELOW_TIP)
     end
 
     local high = addSetting("HIGH_GUARD", "highGuard", Settings.VarType.Boolean, L.OPT_HIGH_GUARD, D.highGuard)
     Settings.CreateCheckbox(category, high, L.OPT_HIGH_GUARD_TIP)
 
     if Settings.CreateSlider and Settings.CreateSliderOptions then
-        local hpct = addSetting("HIGH_GUARD_PERCENT", "highGuardPercent", Settings.VarType.Number, L.OPT_HIGH_GUARD_PERCENT, D.highGuardPercent)
-        local hOptions = Settings.CreateSliderOptions(ns.HIGH_GUARD_MIN, ns.HIGH_GUARD_MAX, 50)
+        local hpct = addSetting("HIGH_GUARD_ABOVE", "highGuardAbove", Settings.VarType.Number, L.OPT_HIGH_GUARD_ABOVE, D.highGuardAbove)
+        local hOptions = Settings.CreateSliderOptions(ns.HIGH_GUARD_MIN, ns.HIGH_GUARD_MAX, 10)
         local mixin = _G.MinimalSliderWithSteppersMixin
         if hOptions.SetLabelFormatter and mixin and mixin.Label then
             pcall(hOptions.SetLabelFormatter, hOptions, mixin.Label.Right, function(value)
-                return string.format(L.PERCENT_FMT, value)
+                return string.format(L.ABOVE_FMT, value)
             end)
         end
-        Settings.CreateSlider(category, hpct, hOptions, L.OPT_HIGH_GUARD_PERCENT_TIP)
+        Settings.CreateSlider(category, hpct, hOptions, L.OPT_HIGH_GUARD_ABOVE_TIP)
     end
 
     local variant = addSetting("VARIANT_FALLBACK", "variantFallback", Settings.VarType.Boolean, L.OPT_VARIANT, D.variantFallback)

@@ -134,8 +134,11 @@ function R.MidasPrice(api, itemID, metric)
         price = safe(api.GetFairPrice, itemID)
     elseif metric == "live" then
         local live = safe(api.GetLivePrice, itemID)
-        if type(live) == "table" then price = live.low end
+        if type(live) ~= "table" then live = nil end
+        -- current == false: a later scan overtook the reading, and Midas' own current price is the newer one
+        if live and live.current ~= false then price = live.low end
         if type(price) ~= "number" then price = safe(api.GetCurrentPrice, itemID) end
+        if type(price) ~= "number" and live then price = live.low end
     elseif metric == "quick" then
         price = safe(api.GetQuickSellPrice, itemID)
         if type(price) ~= "number" then price = safe(api.GetCurrentPrice, itemID) end
@@ -262,13 +265,13 @@ function R.Decide(item, metric, needAge)
     end
 
     -- sanity guard: a lone mispriced listing (1c, a typo) drags "current" far under what the item really sells
-    -- for; when it falls below the chosen share of Midas' fair price, the fair price is used instead
+    -- for; when it is more than guardBelow percent under Midas' fair price, the fair price is used instead
     local guardOn = db and db.guard
     if guardOn == nil then guardOn = D.guard end
     if guardOn and metric ~= "fair" then
         local fair = R.MidasPrice(api, key, "fair")
-        local pct = (db and db.guardPercent) or D.guardPercent
-        if fair and mprice < fair * pct / 100 then
+        local below = (db and db.guardBelow) or D.guardBelow
+        if fair and mprice * 100 < fair * (100 - below) then
             mprice, mreason = fair, "guard"
         end
     end
@@ -276,8 +279,8 @@ function R.Decide(item, metric, needAge)
     -- upper guard (off unless chosen): a thin listing far above what the item really sells for is lowered to fair
     if db and db.highGuard and metric ~= "fair" then
         local fair = R.MidasPrice(api, key, "fair")
-        local pct = db.highGuardPercent or D.highGuardPercent
-        if fair and mprice > fair * pct / 100 then
+        local above = db.highGuardAbove or D.highGuardAbove
+        if fair and mprice * 100 > fair * (100 + above) then
             mprice, mreason = fair, "highguard"
         end
     end
