@@ -5,7 +5,7 @@
 local realPrint = print
 local FILES = { "Locale.lua", "Core.lua", "CallerModule/Registry.lua", "CallerModule/Default.lua",
     "CallerModule/ForeverFishing.lua", "Resolver.lua", "Standalone.lua", "Wrapper.lua", "Options.lua", "Commands.lua" }
-local GLOBALS = { "C_AddOns", "AUCTIONATOR_L_REAGENT_SEARCH", "Auctionator", "MidasAPI", "C_Item", "C_Container", "ItemLocation", "NUM_BAG_SLOTS", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
+local GLOBALS = { "debugstack", "C_AddOns", "AUCTIONATOR_L_REAGENT_SEARCH", "Auctionator", "MidasAPI", "C_Item", "C_Container", "ItemLocation", "NUM_BAG_SLOTS", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
     "SLASH_PACTOLUS1", "issecretvalue", "InCombatLockdown", "GameTooltip", "MinimalSliderWithSteppersMixin",
     "CreateFrame", "geterrorhandler", "GetLocale", "time", "UIParent" }
 
@@ -48,6 +48,7 @@ local function frameMethods(f)
     function f.CreateFontString(self) return newFrame("FontString") end
     function f.Show(self) self.shown = true end
     function f.Hide(self) self.shown = false end
+    function f.IsVisible(self) return self.shown end
     function f.Enable(self) self.enabled = true end
     function f.Disable(self) self.enabled = false end
     function f.SetText(self, t) self.text = t end
@@ -1748,6 +1749,56 @@ test("callers: known addons are listed when installed, others when they ask", fu
     _G.C_AddOns = nil
     check(ids():find("Mastercraft", 1, true), "without the API every known addon is listed")
     check(not ids():find("ItemTree", 1, true), "addons that read Midas themselves are not listed until they ask")
+end)
+
+test("callers: the addon that made a call is recorded once and shown when its name differs", function()
+    local ns = boot()
+    local reads = 0
+    _G.debugstack = function()
+        reads = reads + 1
+        return '[string "@Interface/AddOns/Pactolus/Core.lua"]:1: in function <x>\n'
+            .. '[string "@Interface/AddOns/CraftHelper/Prices.lua"]:9: in function <y>\n'
+    end
+    v1().GetAuctionPriceByItemID("CH", 1)
+    v1().GetAuctionPriceByItemID("CH", 2)
+    eq(ns.db.callers.CH.addon, "CraftHelper", "Pactolus' own frames are skipped")
+    eq(reads, 1, "looked up once, not per price")
+    eq(ns.CallerLabel("CH"), "CH (CraftHelper)")
+    _G.debugstack = function() return "...ceAddOns/Mastercraft/Prices.lua:311: in function <z>\n" end
+    v1().GetAuctionPriceByItemID("Mastercraft", 1)
+    eq(ns.CallerLabel("Mastercraft"), "Mastercraft", "same name: nothing added")
+    W.printed = {}
+    ns.HandleSlash("status")
+    check(table.concat(W.printed, "\n"):find("CH (CraftHelper): midas", 1, true), "status names the addon")
+    -- nothing to read, or no debugstack at all: the caller is still recorded, and not asked again this session
+    reads = 0
+    _G.debugstack = function() reads = reads + 1 return "[C]: in ?" end
+    v1().GetAuctionPriceByItemID("Loose", 1)
+    v1().GetAuctionPriceByItemID("Loose", 2)
+    eq(ns.db.callers.Loose.addon, nil)
+    eq(reads, 1)
+    _G.debugstack = nil
+    v1().GetAuctionPriceByItemID("NoStack", 1)
+    check(ns.db.callers.NoStack, "recorded")
+    eq(#W.errors, 0)
+    ns = boot({ db = { callers = { a = { addon = 5 } } } })
+    eq(ns.db.callers.a.addon, nil, "junk repaired")
+end)
+
+test("callers page: a caller detected while the page is open appears without reopening it", function()
+    local ns = boot({ settings = true })
+    local f = W.settingsLog.canvas
+    f.scripts.OnShow(f)
+    local function pageText()
+        for _, fr in ipairs(W.frames) do
+            if fr.template == "UIPanelButtonTemplate" and fr.text == ns.L.NEXT then return fr.enabled end
+        end
+    end
+    eq(pageText(), false, "one page of known addons")
+    runTimers()
+    for i = 1, 8 do v1().GetAuctionPriceByItemID("New" .. i, 1) end
+    eq(runTimers(), 1, "one deferred refresh for many new callers")
+    eq(pageText(), true, "a second page now")
 end)
 
 realPrint(string.format("\n%d passed, %d failed", passed, #failures))

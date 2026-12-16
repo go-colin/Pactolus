@@ -149,6 +149,7 @@ local function sanitize(db)
             if entry.mode ~= nil and (type(entry.mode) ~= "string" or not ns.MODES[entry.mode]) then entry.mode = nil end
             if entry.metric ~= nil and (type(entry.metric) ~= "string" or not ns.METRICS[entry.metric]) then entry.metric = nil end
             if entry.seen ~= nil and type(entry.seen) ~= "number" then entry.seen = nil end
+            if entry.addon ~= nil and type(entry.addon) ~= "string" then entry.addon = nil end
         end
     end
     -- schema 2 added db.modules (CallerModule settings); callers[] is unchanged, so an older Pactolus still reads it
@@ -221,15 +222,40 @@ local function callerCount()
     return n
 end
 
+-- The addon folder the current call comes from, read off the call stack: the first one that is not Pactolus. The
+-- callerID is whatever name the addon chose to send, so this is what ties it to something in the addon list.
+local function callingAddon()
+    if type(debugstack) ~= "function" then return nil end
+    local ok, stack = pcall(debugstack, 1, 12, 0)
+    if not ok or type(stack) ~= "string" then return nil end
+    -- "Ons" rather than "AddOns": long paths are cut at the front
+    for folder in stack:gmatch("Ons[/\\]([^/\\\n]+)[/\\]") do
+        if folder ~= addonName then return folder end
+    end
+    return nil
+end
+
+local looked = {} -- [callerID] = true: the stack is read once per caller and session, never per price
+
 -- the saved entry of a caller, created on first sight (up to MAX_CALLERS); nil when full or unusable
 function ns.TouchCaller(id)
     local db = ns.db
     if not db then return nil end
     local entry = db.callers[id]
-    if entry then return entry end
-    if #id > ns.MAX_ID_LENGTH or callerCount() >= ns.MAX_CALLERS then return nil end
-    entry = { seen = time() }
-    db.callers[id] = entry
+    local new = not (entry and entry.seen)
+    if not entry then
+        if #id > ns.MAX_ID_LENGTH or callerCount() >= ns.MAX_CALLERS then return nil end
+        entry = {}
+        db.callers[id] = entry
+    end
+    if not looked[id] then
+        looked[id] = true
+        entry.addon = callingAddon() or entry.addon
+    end
+    if new then
+        entry.seen = time()
+        ns.CallersChanged()
+    end
     return entry
 end
 
@@ -323,6 +349,8 @@ function ns.CallerLabel(id)
     if id == reagents then return string.format(L.CALLER_CRAFTING, id) end
     local module = ns.CallerModules.byID[id]
     if module and module.nativeMidas then return string.format(L.CALLER_NATIVE_MIDAS, id) end
+    local addon = ns.db and ns.db.callers[id] and ns.db.callers[id].addon
+    if addon and addon:lower() ~= id:lower() then return string.format(L.CALLER_FROM_ADDON, id, addon) end
     return id
 end
 
@@ -348,6 +376,9 @@ function ns.CallerList()
     table.sort(out, function(a, b) return a.id:lower() < b.id:lower() end)
     return out
 end
+
+-- filled in by Options.lua: a caller was seen for the first time
+function ns.CallersChanged() end
 
 -- filled in by Wrapper.lua; here so options code can call it before the wrapper exists
 function ns.NotifyListeners() end

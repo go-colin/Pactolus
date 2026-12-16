@@ -46,6 +46,7 @@
 | REQ-033 | Caller rules live in `CallerModule/`: a default for every caller and a file per addon with its own settings and price rule, saved in `PactolusDB.modules` without changing earlier choices. | User: "a new CallerModule folder ... A default for new callers and specific loaded modules" | 1 | forever | Earlier per-addon choices survive the update; a module's setting affects only its caller. | active |
 | REQ-034 | ForeverFishing has an optional 5% auction house cut, off by default, on the prices it receives from any source. | User: "a toggle specifically for the ForeverFishing caller that's off by default" | 2 | forever | On: ForeverFishing gets 95% (rounded down), MasterCraft unchanged; off: unchanged. | active |
 | REQ-035 | Callers of the price API without their own Midas support appear in settings as detected; installed known ones are listed before they ask. | User: "can be configured via settings as they're detected" | 2 | forever | A new addon that asks appears on the Callers page; an uninstalled known addon that never asked does not. | active |
+| REQ-036 | A detected caller records which addon folder made the call (read from the stack once per session) and shows it when the callerID differs; an open Callers page redraws when a new caller appears. | User: "dynamically identified in-game ... runtime identification and registry" | 2 | forever | An addon asking under another name shows its folder; a first request with the page open adds the row. | active |
 
 ## Target and API evidence
 
@@ -132,6 +133,7 @@
 | DEC-027 / 2026-12-16 | User request | Server prices at login no longer count as a change for every caller; replaces that part of DEC-016 and REQ-021. Suffix keys from Auctionator are numeric, so non-English clients work with Auctionator installed. | REQ-032 | |
 | DEC-020 / 2026-12-13 | User request | Claude Code workflow: `AGENTS.md` chooses Tier 1, 2 or 3 per task; Tier 3 keeps this file and the matrix current per slice. The target is always Forever. `docs/HANDOFF.md` is replaced by the matrix resume checkpoint and removed. | all | |
 | DEC-028 / 2026-12-16 | User request | A price rule is allowed per caller, inside its module only; no general AH-cut option, since most callers deduct the cut themselves. Native settings pages, no custom window (`caller-modules/M1-caller-modules.md`). | REQ-033 to REQ-035 | ItemTree and Jettison are no longer pre-listed (they read Midas themselves). |
+| DEC-029 / 2026-12-16 | Implementation | Detection stays call-based. Pre-listing from declared TOC dependencies was rejected: on Colin's install ForeverFishing, OneForAll and Syndicator declare no Auctionator dependency, and ItemTree declares one without asking for prices. | REQ-036 | |
 
 ## Completion criteria
 

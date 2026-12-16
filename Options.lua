@@ -98,6 +98,18 @@ local function refreshCallers()
     setEnabled(nextButton, page < pages)
 end
 
+-- A new caller while the page is open: redraw once, after the price lookup that revealed it has returned
+local redrawPending = false
+function ns.CallersChanged()
+    if redrawPending or not callersFrame or not callersFrame:IsVisible() then return end
+    if not (_G.C_Timer and _G.C_Timer.After) then return end
+    redrawPending = true
+    _G.C_Timer.After(0, function()
+        redrawPending = false
+        refreshCallers()
+    end)
+end
+
 -- bodyText: a string, or a function returning one (read each time the tooltip opens)
 local function attachTooltip(button, titleText, bodyText)
     button:SetScript("OnEnter", function(self)

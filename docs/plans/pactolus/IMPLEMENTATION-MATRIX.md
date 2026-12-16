@@ -34,6 +34,7 @@
 | IMP-021 | REQ-028, REQ-029, REQ-030 | forever | S21: Quick Scan relay, quick sell, upper guard | IMP-001 | Claude | `Wrapper.lua`, `Resolver.lua`, `Core.lua`, `Options.lua`, `Commands.lua`, `Locale.lua`, `tests/run.lua` | implemented | V-026 (offline); V-027 (in game) |
 | IMP-022 | REQ-031, REQ-032 | forever | S22: caller labels; login server-price relay | IMP-011 | Claude | `Core.lua`, `Options.lua`, `Wrapper.lua`, `Locale.lua`, `tests/run.lua` | implemented | V-026 (offline); V-027 (in game) |
 | IMP-023 | REQ-033, REQ-034, REQ-035 | forever | S23: `CallerModule/` registry, schema 2, ForeverFishing AH cut and native page, detected-caller listing | IMP-003 | Claude | `CallerModule/*`, `Core.lua`, `Wrapper.lua`, `Options.lua`, `Commands.lua`, `Locale.lua`, `Pactolus.toc`, `tools/check_release.py`, `tests/run.lua` | implemented | V-028 (offline); V-029 (in game) |
+| IMP-024 | REQ-036 | forever | S24: caller attribution from the stack; live redraw of the Callers page | IMP-023 | Claude | `Core.lua`, `Options.lua`, `Commands.lua`, `Locale.lua`, `tests/run.lua` | implemented | V-030 (offline); V-031 (in game) |
 
 Statuses: `planned`, `in progress`, `implemented`, `verified`, `blocked`, `deferred`, `superseded`. `Implemented` does not mean acceptance passed; `verified` requires evidence for that row's criteria and selected targets. No row is `verified`: nothing has run in the game. A row stays `implemented` until its V rows pass in game; a code change that affects what a pass proved sets that V row to `stale`.
 
@@ -67,6 +68,8 @@ Statuses: `planned`, `in progress`, `implemented`, `verified`, `blocked`, `defer
 | V-027 | REQ-028 to REQ-032 / S21, S22 | forever, build unknown | in-game | n/a | Quick Scan refreshes MasterCraft or OneForAll; quick sell and upper guard per `/pactolus item`; Callers labels; no false scan time at login; suffix gear on a non-English client | not run | not run |
 | V-028 | REQ-033 to REQ-035 / S23 | none (stubbed Lua 5.1 via lupa) | offline unit | 0.1.6 alpha 3 tree (on 614c380) | `python -I tests/run_tests.py`: 91 passed, 0 failed; `check_release.py` passed. Six mutations (cut ignored, default on, no targeted refresh, no cut on pass-through, all known callers listed, reset skips modules) each fail tests; restored | pass | 2026-12-16 |
 | V-029 | REQ-033 to REQ-035 / S23 | forever, build unknown | in-game | n/a | Acceptance list in `caller-modules/M1-caller-modules.md` | not run | not run |
+| V-030 | REQ-036 / S24 | none (stubbed Lua 5.1 via lupa) | offline unit | 0.1.6 alpha 4 tree (on 103d259) | `python -I tests/run_tests.py`: 93 passed, 0 failed; `check_release.py` passed | pass | 2026-12-16 |
+| V-031 | REQ-036 / S24 | forever, build unknown | in-game | n/a | `/pactolus status` names the addon for a caller whose ID differs; `debugstack` output form on Forever is assumed | not run | not run |
 
 Owner testing note (2026-12-13, DEC-022): Colin reports basic in-game use of beta 4 with Midas and Auctionator each toggled on and off, no Lua errors and nothing unexpected. No per-row evidence was recorded, so V-010 to V-021 keep the status "not run" and no IMP row is `verified`.
 
@@ -93,7 +96,7 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
 - Last verified state: nothing re-run since the beta 4 tree. V-001, V-002 and V-005 are stale (CI reruns them); V-022 not run (no Python on this machine); owner basic testing noted under the V table (DEC-022), no per-row evidence
 - Current slice and pending edits (2026-12-16): S21 and S22 implemented and released as 0.1.6 alpha 2 (`v0.1.6-alpha2`, pre-release); next action: in-game checks V-025 and V-027
 - Next executable action: Colin installs 0.1.6 alpha 2 and reports V-025 and V-027
-- 2026-12-16: 0.1.6 alpha 3 (`v0.1.6-alpha3`, pre-release) ships the quick-only `SCAN_STOPPED` relay and S23 (caller modules, IMP-023). Next: Colin installs it and reports V-029
+- 2026-12-16: 0.1.6 alpha 3 (`v0.1.6-alpha3`, pre-release) ships the quick-only `SCAN_STOPPED` relay and S23 (caller modules, IMP-023). Then 0.1.6 alpha 4 (`v0.1.6-alpha4`): S24. Next: Colin installs alpha 4 and reports V-029 and V-031
 - Open questions / blockers: Q-002 (Midas-native callers default), Q-003 answered (DEC-025), Q-004 (testing route), Q-005 (locales)
 - Decisions to retain: DEC-001 to DEC-022 (REQUIREMENTS.md)
 - Testing choice: pending (Witchcraft vs UIForever); ask when in-game testing starts
@@ -140,3 +143,4 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
 - 0.1.6 alpha 1 (2026-12-16, prepared, uncommitted, tag `v0.1.6-alpha1` pre-release for testing): lazy Midas age (REQ-026, DEC-023, S19) and de-duplicated, capped update listeners (REQ-027, DEC-024, S20); rejected: stubs for unwrapped Auctionator functions and a supplied `RegisterForDBUpdate` (DEC-025, Q-003 answered). 74 tests pass offline (V-024); in game: not run (V-025).
 - 0.1.6 alpha 2 (2026-12-16): Quick Scan relay, quick sell price, opt-in upper guard, caller labels, login server-price relay (REQ-028 to REQ-032, DEC-026, DEC-027, S21, S22). 83 tests pass offline; in game: not run.
 - 0.1.6 alpha 3 (2026-12-16): caller modules and the ForeverFishing AH cut (REQ-033 to REQ-035, DEC-028, S23); aborted or failed full and price scans are no longer relayed. 91 tests pass offline; in game: not run (V-029).
+- 0.1.6 alpha 4 (2026-12-16): caller attribution and live Callers page (REQ-036, DEC-029, S24). 93 tests pass offline; in game: not run (V-031).

@@ -17,7 +17,7 @@ Named after the river whose golden sands gave Midas his gold, and the river he w
 - Sanity guard: a freak low price (a 1c listing, a typo) is replaced by Midas's fair price.
 - Upper price guard (off by default): a price far above Midas's fair price is replaced by the fair price.
 - Works without Auctionator: the other addons then get an Auctionator-compatible price service backed by Midas alone, so their Auctionator options stay switched on.
-- Per-addon control on the Callers page: send any addon back to Auctionator, or give it its own price type. Installed addons and any addon that asks for a price are listed.
+- Per-addon control on the Callers page: send any addon back to Auctionator, or give it its own price type. Installed addons and any addon that asks for a price are listed, as soon as it asks, with the addon's folder name when it asks under another one.
 - Forever Fishing: optionally take the 5% auction house cut off the prices it gets (Settings > AddOns > Pactolus > ForeverFishing, off by default). No other addon is affected.
 - Small footprint: no network access and no secure-action code. Pactolus only wraps Auctionator's API calls and keeps its own saved variables.
 
