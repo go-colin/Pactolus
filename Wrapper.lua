@@ -102,6 +102,7 @@ end
 ---------------------------------------------------------------------------
 local listeners = {}    -- { id = callerID, fn = callback }
 local MAX_LISTENERS = 256
+local MAX_PER_CALLER = 8 -- a caller that registers a fresh function every time must not crowd the others out
 local pending = false
 local pendingAll, pendingReady = false, false
 
@@ -157,8 +158,22 @@ local function wrapRegister(v)
         local result = orig(callerID, callback, ...)
         if type(callerID) == "string" and callerID ~= "" and callerID ~= ns.CALLER_ID
             and type(callback) == "function"
-            and not (issecretvalue and issecretvalue(callerID))
-            and #listeners < MAX_LISTENERS then
+            and not (issecretvalue and issecretvalue(callerID)) then
+            -- one entry per caller and function; past MAX_PER_CALLER the caller's oldest entry makes room
+            local count, oldest = 0, nil
+            for i = 1, #listeners do
+                local l = listeners[i]
+                if l.id == callerID then
+                    if l.fn == callback then return result end
+                    count = count + 1
+                    oldest = oldest or i
+                end
+            end
+            if count >= MAX_PER_CALLER then
+                table.remove(listeners, oldest)
+            elseif #listeners >= MAX_LISTENERS then
+                return result
+            end
             listeners[#listeners + 1] = { id = callerID, fn = callback }
         end
         return result

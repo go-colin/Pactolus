@@ -396,6 +396,48 @@ test("policies 'midasFirst' and 'freshest'", function()
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "tie goes to Midas")
 end)
 
+test("Midas' age is only worked out when the answer or the policy reads it", function()
+    boot()
+    local marketCalls, aucAgeCalls = 0, 0
+    local m = _G.MidasAPI.GetMarketInfo
+    _G.MidasAPI.GetMarketInfo = function(...) marketCalls = marketCalls + 1 return m(...) end
+    local a = W.ns.orig.GetAuctionAgeByItemID
+    W.ns.orig.GetAuctionAgeByItemID = function(...) aucAgeCalls = aucAgeCalls + 1 return a(...) end
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now - 1 * DAY
+
+    -- nobody else has a price: a price lookup never needs the age; an age lookup does
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
+    eq(marketCalls, 0, "price lookup, no Auctionator price: no age work")
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 1, "an age lookup still answers")
+    check(marketCalls > 0, "an age lookup reads Midas' age")
+
+    -- Auctionator has a price: Midas' age decides, but Auctionator's age only matters when Midas is stale
+    W.aData.prices[100], W.aData.ages[100] = 5000, 0
+    marketCalls, aucAgeCalls = 0, 0
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "fresh Midas keeps the answer")
+    check(marketCalls > 0, "the stale test reads Midas' age")
+    eq(aucAgeCalls, 0, "fresh Midas: Auctionator's age is not asked")
+    W.mData.lastSeen[100] = W.now - 5 * DAY
+    aucAgeCalls = 0
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 5000, "stale Midas: fresher Auctionator wins")
+    check(aucAgeCalls > 0, "stale Midas: Auctionator's age is asked")
+    -- an unknown Midas age cannot be stale: nothing to compare
+    W.mData.lastSeen[100] = nil
+    aucAgeCalls = 0
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "unknown Midas age stays with Midas")
+    eq(aucAgeCalls, 0, "no Midas age: Auctionator's age is not asked")
+end)
+
+test("Midas' age is not worked out at all when Auctionator is absent", function()
+    boot({ noAuctionator = true })
+    local marketCalls = 0
+    local m = _G.MidasAPI.GetMarketInfo
+    _G.MidasAPI.GetMarketInfo = function(...) marketCalls = marketCalls + 1 return m(...) end
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now - 1 * DAY
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "stand-in answers from Midas")
+    eq(marketCalls, 0, "bulk price lookups cost no age reads")
+end)
+
 test("price metric: default current, per-caller fair and live", function()
     boot()
     W.mData.current[100], W.mData.fair[100] = 4000, 4500
@@ -867,6 +909,47 @@ test("RegisterForDBUpdate: Auctionator keeps its subscription; Midas events reac
     eq(#W.errors, 1, "its error was trapped and reported")
     check(W.errors[1]:match("callback broke"), "error text")
     eq(mc, 1)
+end)
+
+test("RegisterForDBUpdate: the same caller and function is kept once; Auctionator still hears every call", function()
+    boot()
+    local n, other, twin = 0, 0, 0
+    local function cb() n = n + 1 end
+    v1().RegisterForDBUpdate("Mastercraft", cb)
+    v1().RegisterForDBUpdate("Mastercraft", cb)
+    v1().RegisterForDBUpdate("Mastercraft", function() other = other + 1 end) -- another function: legitimate
+    v1().RegisterForDBUpdate("Syndicator", cb)                                -- the same function, another caller
+    eq(#W.aData.dbListeners, 4, "Auctionator got all four calls, as before")
+    eq(W.ns.listenerCount(), 3, "the repeat was not kept")
+    runTimers()
+    n, other = 0, 0
+    W.mData.fire("SCAN_COMPLETE")
+    runTimers()
+    eq(n, 2, "cb once per caller that registered it")
+    eq(other, 1, "the other function still runs")
+    -- a refused repeat is still validated by Auctionator
+    local ok = pcall(v1().RegisterForDBUpdate, "Mastercraft", "nope")
+    check(not ok, "bad arguments still raise Auctionator's error")
+    eq(W.ns.listenerCount(), 3, "and keep nothing")
+end)
+
+test("RegisterForDBUpdate: one caller cannot crowd the others out", function()
+    boot()
+    local ran = { fresh = 0, other = 0 }
+    -- a caller that registers a new inline function every time (function identity cannot catch it)
+    for _ = 1, 40 do v1().RegisterForDBUpdate("Noisy", function() ran.fresh = ran.fresh + 1 end) end
+    eq(W.ns.listenerCount(), 8, "at most 8 listeners per caller")
+    v1().RegisterForDBUpdate("Syndicator", function() ran.other = ran.other + 1 end)
+    eq(W.ns.listenerCount(), 9, "another caller is unaffected")
+    runTimers()
+    ran.fresh, ran.other = 0, 0
+    W.mData.fire("SCAN_COMPLETE")
+    runTimers()
+    eq(ran.fresh, 8, "the caller's newest 8 run")
+    eq(ran.other, 1, "the other caller runs")
+    -- many different callers still fill the overall cap and stop there
+    for i = 1, 300 do v1().RegisterForDBUpdate("Addon" .. i, function() end) end
+    eq(W.ns.listenerCount(), 256, "the overall cap holds")
 end)
 
 test("READY is relayed only to callers answered while Midas was not ready", function()

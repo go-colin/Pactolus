@@ -4,7 +4,7 @@ local addonName, ns = ...
 local L = ns.L
 
 ns.name = addonName
-ns.version = "0.1.5"
+ns.version = "0.1.6"
 
 -- callerID Pactolus uses for its own calls into Auctionator; never routed.
 ns.CALLER_ID = "Pactolus"

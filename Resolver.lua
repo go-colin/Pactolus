@@ -275,20 +275,24 @@ function R.Decide(item, metric, needAge)
         return "midas", mprice, needAge and R.MidasAge(api, key) or nil, mreason
     end
 
-    local mage = R.MidasAge(api, key)
+    -- Ages are only worked out when something reads them: with no Auctionator price Midas answers alone, and the
+    -- age is wanted only by an age lookup (a bag addon pricing hundreds of items asks for prices, not ages).
     local aprice = R.AuctionatorPrice(t)
-    if not aprice then return "midas", mprice, mage, mreason end
-    local aage = R.AuctionatorAge(t)
+    if not aprice then return "midas", mprice, needAge and R.MidasAge(api, key) or nil, mreason end
+    local mage = R.MidasAge(api, key)
 
     if policy == "freshest" then
+        local aage = R.AuctionatorAge(t)
         if mage ~= nil and aage ~= nil and aage < mage then return "auctionator", aprice, aage, "fresher" end
         return "midas", mprice, mage, mreason
     end
 
     -- unlessStale: Midas, unless its data is older than the limit AND Auctionator's is known to be fresher
+    -- (Auctionator's age is only asked once Midas is known to be past the limit)
     local limit = db and db.staleDays or D.staleDays
-    if mage ~= nil and mage > limit and aage ~= nil and aage < mage then
-        return "auctionator", aprice, aage, "stale"
+    if mage ~= nil and mage > limit then
+        local aage = R.AuctionatorAge(t)
+        if aage ~= nil and aage < mage then return "auctionator", aprice, aage, "stale" end
     end
     return "midas", mprice, mage, mreason
 end
