@@ -136,6 +136,9 @@ function R.MidasPrice(api, itemID, metric)
         local live = safe(api.GetLivePrice, itemID)
         if type(live) == "table" then price = live.low end
         if type(price) ~= "number" then price = safe(api.GetCurrentPrice, itemID) end
+    elseif metric == "quick" then
+        price = safe(api.GetQuickSellPrice, itemID)
+        if type(price) ~= "number" then price = safe(api.GetCurrentPrice, itemID) end
     else
         price = safe(api.GetCurrentPrice, itemID)
     end
@@ -212,7 +215,7 @@ end
 -- Returns source, price, age, reason.
 --   source: "midas" | "auctionator" | nil (neither has a price)
 --   age: whole days (only computed when needAge or the policy needs it)
---   reason: "midas" | "guard" (Midas, price lifted to fair) | "anysuffix" (variant answered with the any-suffix price) | "nomidas" (Midas has no price) |
+--   reason: "midas" | "guard" (Midas, price lifted to fair) | "highguard" (Midas, price lowered to fair) | "anysuffix" (variant answered with the any-suffix price) | "nomidas" (Midas has no price) |
 --           "midasdown" (Midas not loaded or not ready) | "stale" | "fresher" | "none" (nobody has a price)
 function R.Decide(item, metric, needAge)
     local db = ns.db
@@ -267,6 +270,15 @@ function R.Decide(item, metric, needAge)
         local pct = (db and db.guardPercent) or D.guardPercent
         if fair and mprice < fair * pct / 100 then
             mprice, mreason = fair, "guard"
+        end
+    end
+
+    -- upper guard (off unless chosen): a thin listing far above what the item really sells for is lowered to fair
+    if db and db.highGuard and metric ~= "fair" then
+        local fair = R.MidasPrice(api, key, "fair")
+        local pct = db.highGuardPercent or D.highGuardPercent
+        if fair and mprice > fair * pct / 100 then
+            mprice, mreason = fair, "highguard"
         end
     end
 

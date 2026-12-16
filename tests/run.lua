@@ -4,7 +4,7 @@
 
 local realPrint = print
 local FILES = { "Locale.lua", "Core.lua", "Resolver.lua", "Standalone.lua", "Wrapper.lua", "Options.lua", "Commands.lua" }
-local GLOBALS = { "Auctionator", "MidasAPI", "C_Item", "C_Container", "ItemLocation", "NUM_BAG_SLOTS", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
+local GLOBALS = { "AUCTIONATOR_L_REAGENT_SEARCH", "Auctionator", "MidasAPI", "C_Item", "C_Container", "ItemLocation", "NUM_BAG_SLOTS", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
     "SLASH_PACTOLUS1", "issecretvalue", "InCombatLockdown", "GameTooltip", "MinimalSliderWithSteppersMixin",
     "CreateFrame", "geterrorhandler", "GetLocale", "time", "UIParent" }
 
@@ -99,6 +99,7 @@ local function makeMidas(data)
     api.IsReady = function() return data.ready end
     api.GetCurrentPrice = function(i) return data.current[i] end
     api.GetFairPrice = function(i) return data.fair[i] end
+    api.GetQuickSellPrice = function(i) return data.quick[i] end
     api.GetLivePrice = function(i) return data.live[i] end
     api.GetMarketInfo = function(i)
         local seen = data.lastSeen[i]
@@ -134,7 +135,7 @@ local function newWorld(opts)
     for _, k in ipairs(GLOBALS) do _G[k] = nil end
     W = { now = 1700000000, timers = {}, errors = {}, printed = {}, frames = {}, settingsLog = {}, globalWrites = {} }
     W.aData = { prices = {}, ages = {}, dbListeners = {} }
-    W.mData = { ready = true, current = {}, fair = {}, live = {}, lastSeen = {}, intraday = {} }
+    W.mData = { ready = true, current = {}, fair = {}, quick = {}, live = {}, lastSeen = {}, intraday = {} }
     W.items = { classes = {}, names = {}, linkNames = {}, binds = {}, requested = {}, infoCalls = 0 }
     -- what the player owns: equipped[slot] and bags[bag][slot] = { id = itemID, bound = true/false }
     W.owned = { equipped = {}, bags = {}, bagSizes = {} }
@@ -827,6 +828,40 @@ test("greeting: default on, can be switched off, shown a few seconds after login
     eq(#W.timers, 0, "no timer after reload")
 end)
 
+test("upper price guard: off by default; on, an inflated price is lowered to the fair price", function()
+    boot()
+    W.mData.current[20], W.mData.fair[20], W.mData.lastSeen[20] = 9000, 1000, W.now    -- 900% of fair: inflated
+    W.mData.current[21], W.mData.fair[21], W.mData.lastSeen[21] = 3000, 1000, W.now    -- exactly 300%: not above
+    W.mData.current[22], W.mData.lastSeen[22] = 9000, W.now                             -- no fair price known
+    eq(W.ns.db.highGuard, false, "off by default")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 20), 9000, "off: untouched")
+    W.ns.db.highGuard = true
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 20), 1000, "inflated -> fair")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 21), 3000, "boundary is strict")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 22), 9000, "no fair price: nothing to compare")
+    eq(W.ns.reasonCounts.highguard, 1, "counted")
+    W.ns.db.highGuardPercent = 200
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 21), 1000, "limit is adjustable")
+    W.ns.db.guard = false
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 20), 1000, "independent of the low-price guard")
+    W.mData.live[20] = { low = 8000, time = W.now }
+    W.ns.SetCaller("Mastercraft", "metric", "live")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 20), 1000, "live metric too")
+    W.printed = {}
+    W.ns.HandleSlash("status")
+    check(table.concat(W.printed, "\n"):find("Upper price guard", 1, true), "status line")
+    eq(#W.errors, 0, "no errors")
+end)
+
+test("saved variables: upper guard settings repaired", function()
+    local ns = boot({ db = { highGuard = "yes", highGuardPercent = 99999 } })
+    eq(ns.db.highGuard, false)
+    eq(ns.db.highGuardPercent, 1000)
+    ns = boot({ db = { highGuard = true, highGuardPercent = 3 } })
+    eq(ns.db.highGuard, true)
+    eq(ns.db.highGuardPercent, 150)
+end)
+
 test("status shows the guard; help lists the new commands", function()
     local ns = boot()
     W.printed = {}
@@ -911,6 +946,43 @@ test("RegisterForDBUpdate: Auctionator keeps its subscription; Midas events reac
     eq(mc, 1)
 end)
 
+test("price metric: quick sell is opt-in, per caller or default, and falls back to current", function()
+    boot()
+    W.mData.current[100], W.mData.fair[100], W.mData.quick[100] = 4000, 4500, 3920
+    W.mData.lastSeen[100] = W.now
+    eq(W.ns.DEFAULTS.metric, "current", "not the default")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "off until chosen")
+    W.ns.SetCaller("Mastercraft", "metric", "quick")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 3920, "per caller")
+    eq(v1().GetAuctionPriceByItemID("OneForAll", 100), 4000, "other callers unchanged")
+    W.mData.quick[100] = nil
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "no quick price: current")
+    _G.MidasAPI.GetQuickSellPrice = nil
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "a Midas without quick sell: current")
+    eq(#W.errors, 0, "no errors")
+end)
+
+test("price metric: a saved quick sell choice survives a reload", function()
+    local ns = boot({ db = { metric = "quick", callers = { a = { metric = "quick" } } } })
+    eq(ns.db.metric, "quick")
+    eq(ns.db.callers.a.metric, "quick")
+end)
+
+test("RegisterForDBUpdate: a Midas Quick Scan (SCAN_STOPPED only) reaches routed callers", function()
+    boot()
+    local calls = 0
+    v1().RegisterForDBUpdate("Mastercraft", function() calls = calls + 1 end)
+    runTimers()
+    calls = 0
+    W.mData.fire("SCAN_STOPPED")
+    runTimers()
+    eq(calls, 1, "quick scan relayed")
+    W.mData.fire("SCAN_COMPLETE")
+    W.mData.fire("SCAN_STOPPED")
+    runTimers()
+    eq(calls, 2, "a full scan's two events are one callback")
+end)
+
 test("RegisterForDBUpdate: the same caller and function is kept once; Auctionator still hears every call", function()
     boot()
     local n, other, twin = 0, 0, 0
@@ -982,10 +1054,62 @@ test("READY together with a data event in one window reaches everyone", function
     v1().RegisterForDBUpdate("Mastercraft", function() mc = mc + 1 end)
     v1().RegisterForDBUpdate("Syndicator", function() syn = syn + 1 end)
     W.mData.fire("READY")
-    W.mData.fire("SERVER_PRICES_LOADED")
+    W.mData.fire("SCAN_COMPLETE")
     runTimers()
     eq(mc, 1)
-    eq(syn, 1, "server prices change answers for all")
+    eq(syn, 1, "a data change reaches all")
+end)
+
+test("server prices at login: only callers already answered are told", function()
+    boot()
+    runTimers()
+    local calls = { Mastercraft = 0, OneForAll = 0 }
+    for id in pairs(calls) do v1().RegisterForDBUpdate(id, function() calls[id] = calls[id] + 1 end) end
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
+    W.mData.fire("READY")
+    W.mData.fire("SERVER_PRICES_LOADED")
+    runTimers()
+    eq(calls.Mastercraft, 1, "answered before the server prices: told")
+    eq(calls.OneForAll, 0, "never asked: not told")
+    W.mData.fire("SERVER_PRICES_LOADED")
+    runTimers()
+    eq(calls.Mastercraft, 1, "told once")
+    W.mData.fire("SCAN_COMPLETE")
+    runTimers()
+    eq(calls.OneForAll, 1, "a scan still reaches everyone")
+end)
+
+test("server prices at login: too many callers to track tells every routed caller", function()
+    boot()
+    runTimers()
+    local quiet = 0
+    v1().RegisterForDBUpdate("Quiet listener", function() quiet = quiet + 1 end)
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
+    for i = 1, 70 do v1().GetAuctionPriceByItemID("Addon" .. i, 100) end
+    W.mData.fire("SERVER_PRICES_LOADED")
+    runTimers()
+    eq(quiet, 1)
+end)
+
+test("suffix variants: another client language is priced through Auctionator's numeric key", function()
+    variantWorld()
+    W.items.names[500], W.items.linkNames[VARIANT] = "Robe (de)", "Robe (de) des Hierophanten"
+    W.mData.current["gr:500:35"], W.mData.lastSeen["gr:500:35"] = 555, W.now
+    eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 555, "the number, not the translated name")
+end)
+
+test("callers page: Auctionator's own two callers are named for what they are", function()
+    local ns = boot({ settings = true })
+    _G.AUCTIONATOR_L_REAGENT_SEARCH = "Reagenziensuche"
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
+    eq(v1().GetAuctionPriceByItemID("Auctionator", 100), 4000, "disenchant materials are priced by Midas")
+    v1().GetAuctionPriceByItemID("Reagenziensuche", 100)
+    local f = W.settingsLog.canvas
+    f.scripts.OnShow(f)
+    eq(ns.CallerLabel("Auctionator"), "Auctionator (disenchant)")
+    eq(ns.CallerLabel("Reagenziensuche"), "Reagenziensuche (crafting)")
+    eq(ns.CallerLabel("Mastercraft"), "Mastercraft")
 end)
 
 test("READY: more callers than can be tracked falls back to telling every routed caller", function()
@@ -1290,13 +1414,15 @@ test("options: category, settings, dropdowns, slider and Callers page register",
     local log = W.settingsLog
     eq(log.category.name, "Pactolus")
     eq(log.registered, log.category)
-    eq(#log.settings, 11, "eleven settings")
+    eq(#log.settings, 13, "thirteen settings")
     local keys = {}
     for _, s in ipairs(log.settings) do keys[s.key] = true; eq(s.tbl, ns.db, "bound to the saved table") end
-    for _, k in ipairs({ "enabled", "defaultMode", "metric", "policy", "staleDays", "guard", "guardPercent", "variantFallback", "variantStaleDays", "standalone", "welcome" }) do check(keys[k], k) end
-    eq(#log.sliders, 3, "stale days, guard percent and variant days sliders")
+    for _, k in ipairs({ "enabled", "defaultMode", "metric", "policy", "staleDays", "guard", "guardPercent", "highGuard", "highGuardPercent", "variantFallback", "variantStaleDays", "standalone", "welcome" }) do check(keys[k], k) end
+    eq(#log.sliders, 4, "stale days, both guard percents and variant days sliders")
     eq(log.sliders[2].lo, 10)
     eq(log.sliders[2].hi, 90)
+    eq(log.sliders[3].lo, 150)
+    eq(log.sliders[3].hi, 1000)
     eq(#log.dropdowns, 3)
     eq(log.slider.lo, 1)
     eq(log.slider.hi, 30)

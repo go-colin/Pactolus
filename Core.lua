@@ -16,11 +16,13 @@ ns.MAX_ID_LENGTH = 48
 ns.KNOWN_CALLERS = { "Mastercraft", "Syndicator", "OneForAll", "ForeverFishing", "Jettison", "ItemTree" }
 
 ns.MODES = { midas = true, auctionator = true }
-ns.METRICS = { current = true, fair = true, live = true }
+ns.METRICS = { current = true, fair = true, live = true, quick = true }
 ns.POLICIES = { midasFirst = true, unlessStale = true, freshest = true }
 ns.STALE_MIN, ns.STALE_MAX = 1, 30
 -- sanity guard: a current/live price below this share of Midas' fair price is replaced by the fair price
 ns.GUARD_MIN, ns.GUARD_MAX = 10, 90
+-- upper guard (opt-in): a current/live/quick price above this share of the fair price is replaced by the fair price
+ns.HIGH_GUARD_MIN, ns.HIGH_GUARD_MAX = 150, 1000
 ns.MAX_MISSES = 300
 
 ns.DEFAULTS = {
@@ -31,6 +33,8 @@ ns.DEFAULTS = {
     staleDays = 3,
     guard = true,
     guardPercent = 25,
+    highGuard = false,
+    highGuardPercent = 300,
     variantFallback = true,
     variantStaleDays = 7,
     standalone = true,
@@ -43,7 +47,7 @@ ns.overflow = { asked = 0, midas = 0, fallback = 0, pass = 0 }
 -- this session only: how often the sanity guard replaced a price
 ns.guardHits = 0
 -- how many price answers each decision reason gave this session (see Resolver.Decide), shown by /pactolus status
-ns.REASONS = { "midas", "guard", "anysuffix", "nomidas", "midasdown", "stale", "fresher", "none" }
+ns.REASONS = { "midas", "guard", "highguard", "anysuffix", "nomidas", "midasdown", "stale", "fresher", "none" }
 ns.reasonCounts = {}
 -- this session only: how often a suffix variant was answered with the any-suffix price
 ns.variantHits = 0
@@ -124,6 +128,14 @@ local function sanitize(db)
     if pct < ns.GUARD_MIN then pct = ns.GUARD_MIN end
     if pct > ns.GUARD_MAX then pct = ns.GUARD_MAX end
     db.guardPercent = pct
+
+    if type(db.highGuard) ~= "boolean" then db.highGuard = D.highGuard end
+    local high = tonumber(db.highGuardPercent)
+    if not high or high ~= high then high = D.highGuardPercent end
+    high = math.floor(high)
+    if high < ns.HIGH_GUARD_MIN then high = ns.HIGH_GUARD_MIN end
+    if high > ns.HIGH_GUARD_MAX then high = ns.HIGH_GUARD_MAX end
+    db.highGuardPercent = high
 
     if type(db.variantFallback) ~= "boolean" then db.variantFallback = D.variantFallback end
     local vdays = tonumber(db.variantStaleDays)
@@ -301,6 +313,15 @@ function ns.IsRouted(callerID)
     if type(callerID) ~= "string" or callerID == "" or callerID == ns.CALLER_ID then return false end
     local mode = ns.CallerSettings(callerID)
     return mode == "midas"
+end
+
+-- how a caller is shown: Auctionator asks its own API for disenchant materials and for the crafting window's costs
+-- (under a name in the client's language)
+function ns.CallerLabel(id)
+    if id == "Auctionator" then return string.format(L.CALLER_DISENCHANT, id) end
+    local reagents = rawget(_G, "AUCTIONATOR_L_REAGENT_SEARCH") or "Reagent Search"
+    if id == reagents then return string.format(L.CALLER_CRAFTING, id) end
+    return id
 end
 
 -- sorted list for the options page: { id, seen (epoch or nil), known (bool) }

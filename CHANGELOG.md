@@ -1,16 +1,26 @@
 # Pactolus changelog
 
-## 0.1.6 - alpha 1
+## 0.1.6 - alpha 2
 
-Test build: pricing many items at once is cheaper, and an addon that registers for update callbacks again and again no longer crowds out others.
+Test build: other addons refresh after a Midas Quick Scan, there are two new price options, and logins are quieter.
+
+### Added
+- Price choice "Quick sell": Midas' price for selling fast. Current lowest stays the default.
+- "Guard against inflated prices", off by default: a price above 300% of Midas' fair price (adjustable) is replaced by the fair price.
+- The Callers page says what "Auctionator" (disenchant values) and "Reagent Search" (crafting costs) are.
 
 ### Changed
-- Pactolus no longer works out how old Midas' data is when nobody will read it: price lookups with no Auctionator price (always the case without Auctionator) skip it, which makes bulk lookups from bag and inventory addons cheaper. Prices and ages answered are unchanged.
-- An addon that registers the same update callback more than once is told once per Midas change, and each addon keeps at most 8 callbacks (its newest), so one addon can no longer use up the room other addons need.
+- When Midas loads its server prices at login, only addons that had already asked for a price are told to refresh.
+
+### Fixed
+- Prices saved by a Midas Quick Scan now reach other addons without waiting.
 
 ### Known limits
 - Test build, not tested in game yet. Please report anything that behaves differently from 0.1.5.
-- The limits listed for 0.1.5 still apply (see docs/CHANGELOG-HISTORY.md on GitHub).
+- Disenchant values use Midas prices. Auctionator's own auction price line in tooltips still shows Auctionator's numbers.
+- Suffix gear on non-English clients needs Auctionator installed to be priced per variant.
+- MasterCraft and OneForAll ask for gear by item ID, so they get the cheapest variant.
+- Midas does not announce single-item searches, synced prices or spike repairs, so addons pick those up when they next ask.
 - Made for WoW Forever (interface 16001).
 
 Earlier releases are listed in docs/CHANGELOG-HISTORY.md on GitHub.

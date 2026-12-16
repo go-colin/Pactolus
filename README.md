@@ -11,17 +11,18 @@ Named after the river whose golden sands gave Midas his gold, and the river he w
 ## Features
 
 - Wraps `Auctionator.API.v1` price, age and "is exact" lookups, and relays Midas price updates so other addons refresh on their own.
-- Price type: current lowest (default), fair market, or live.
+- Price type: current lowest (default), fair market, live, or quick sell (Midas's price for selling fast).
 - Fallback rule: Midas unless its data is older than a limit you set *and* Auctionator's is newer. "Always Midas" and "newest data wins" are also available.
 - Random-suffix gear ("of the Beast") is priced per variant: the key comes from Auctionator when it is installed, otherwise from the suffix in the item's name. A variant whose Midas data is old uses the any-suffix price instead.
 - Sanity guard: a freak low price (a 1c listing, a typo) is replaced by Midas's fair price.
+- Upper price guard (off by default): a price far above Midas's fair price is replaced by the fair price.
 - Works without Auctionator: the other addons then get an Auctionator-compatible price service backed by Midas alone, so their Auctionator options stay switched on.
 - Per-addon control on the Callers page: send any addon back to Auctionator, or give it its own price type.
 - Small footprint: no network access and no secure-action code. Pactolus only wraps Auctionator's API calls and keeps its own saved variables.
 
 ## Requirements
 
-WoW Forever (interface 16001) and Midas: Pactolus does nothing without it. Auctionator is optional. With it, anything Midas cannot answer (no price, out of date, or not ready yet at login) falls back to Auctionator, and you can send any addon back to it on the Callers page. Without it, Pactolus offers the other addons an Auctionator-compatible price service backed by Midas alone (switch in Settings, on by default), so MasterCraft, OneForAll and Syndicator keep their Auctionator options. Random-suffix gear is still priced per variant, from the suffix in the item's name (English names).
+WoW Forever (interface 16001) and Midas: Pactolus does nothing without it. Auctionator is optional. With it, anything Midas cannot answer (no price, out of date, or not ready yet at login) falls back to Auctionator, and you can send any addon back to it on the Callers page. Without it, Pactolus offers the other addons an Auctionator-compatible price service backed by Midas alone (switch in Settings, on by default), so MasterCraft, OneForAll and Syndicator keep their Auctionator options. Random-suffix gear is still priced per variant, from the suffix in the item's name (English names only without Auctionator).
 
 ## Install
 
@@ -44,7 +45,7 @@ Open **Settings > AddOns > Pactolus**, or type `/pactolus`.
 
 ## Good to know
 
-- Only price, age and "is exact" lookups are changed. Auctionator's own disenchant, vendor, shopping-list and search functions go to Auctionator as before. An addon that works out a disenchant value from the prices of the materials (MasterCraft does) asks for those prices like any other, so they come from Midas.
+- Only price, age and "is exact" lookups are changed. Auctionator's vendor, shopping-list and search functions go to Auctionator as before. Disenchant values come out in Midas prices too: Auctionator and MasterCraft work them out from material prices they ask for like any other. On the Callers page, "Auctionator (disenchant)" and "Reagent Search (crafting)" are Auctionator's own two requests.
 - Price lines that Auctionator draws itself (for example inside another addon's tooltip) still show Auctionator's numbers.
 - MasterCraft keeps its own per-version prices for suffix gear it has seen at the auction house and prefers them. Its "Prices from" setting also decides whether Auctionator or its own book wins.
 - OneForAll uses its own scan while it is under 3 days old, whatever its pricing setting says.

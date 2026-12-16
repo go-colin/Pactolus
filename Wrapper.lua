@@ -37,6 +37,18 @@ local NEEDS_AGE = { price = false, age = true, exact = false }
 -- callback at every login would read as a scan to addons that stamp the time of the last update.)
 local MAX_MARKS = 64
 local needsReady, needsCount, readyAll = {}, 0, false
+-- Midas announces its server prices once, right after READY, at every login. Only callers answered before that can
+-- hold a price from without them, so only they are told (see the same stamping concern above).
+local early, earlyCount, earlyAll, serverSeen = {}, 0, false, false
+
+local function markEarly(callerID)
+    if serverSeen or early[callerID] then return end
+    if earlyCount >= MAX_MARKS then
+        earlyAll = true
+        return
+    end
+    early[callerID], earlyCount = true, earlyCount + 1
+end
 
 local function markNeedsReady(callerID)
     if needsReady[callerID] then return end
@@ -70,6 +82,7 @@ local function wrapLookup(v, name, what, byLink)
                     if counts and stats then stats.asked = stats.asked + 1 end
                     local source, price, age, reason = R.Decide(id, metric, needAge)
                     if reason == "midasdown" then markNeedsReady(callerID) end
+                    markEarly(callerID)
                     if counts and (reason == "nomidas" or reason == "none") then
                         ns.RecordMiss(id, source ~= nil)
                     end
@@ -104,26 +117,27 @@ local listeners = {}    -- { id = callerID, fn = callback }
 local MAX_LISTENERS = 256
 local MAX_PER_CALLER = 8 -- a caller that registers a fresh function every time must not crowd the others out
 local pending = false
-local pendingAll, pendingReady = false, false
+local pendingAll, pendingReady, pendingServer = false, false, false
 
 ns.listenerCount = function() return #listeners end
 
 local function flush()
     pending = false
-    local all, ready = pendingAll, pendingReady
-    pendingAll, pendingReady = false, false
+    local all, ready, server = pendingAll, pendingReady, pendingServer
+    pendingAll, pendingReady, pendingServer = false, false, false
     if not ns.db or not ns.db.enabled then return end
     if not R.Midas() then return end
     -- everyone when prices really changed; after READY alone only the callers that were answered without Midas
-    local everyone = all or (ready and readyAll)
-    local marks = needsReady
+    local everyone = all or (ready and readyAll) or (server and earlyAll)
+    local marks, asked = needsReady, early
     clearMarks()
+    if server then early, earlyCount, earlyAll = {}, 0, false end
     -- snapshot: a callback may register another listener
     local snapshot = {}
     for i = 1, #listeners do snapshot[i] = listeners[i] end
     for i = 1, #snapshot do
         local l = snapshot[i]
-        if ns.IsRouted(l.id) and (everyone or (ready and marks[l.id])) then
+        if ns.IsRouted(l.id) and (everyone or (ready and marks[l.id]) or (server and (asked[l.id] or marks[l.id]))) then
             local ok, err = pcall(l.fn)
             if not ok then
                 local handler = geterrorhandler and geterrorhandler()
@@ -134,9 +148,12 @@ local function flush()
 end
 
 -- Tell routed callers that prices may have changed. Several requests within half a second give one run.
--- kind "READY": Midas just became ready (see markNeedsReady); anything else: its data changed, tell everyone routed.
+-- kind "READY": Midas just became ready (see markNeedsReady); "SERVER": its server prices came in (see markEarly);
+-- anything else: its data changed, tell everyone routed.
 function ns.NotifyListeners(kind)
-    if kind == "READY" then pendingReady = true else pendingAll = true end
+    if kind == "READY" then pendingReady = true
+    elseif kind == "SERVER" then pendingServer = true
+    else pendingAll = true end
     if pending then return end
     pending = true
     if _G.C_Timer and _G.C_Timer.After then
@@ -211,14 +228,23 @@ end
 
 local midasHooked = false
 local function onMidasEvent(event)
-    if event == "READY" then ns.NotifyListeners("READY") else ns.NotifyListeners() end
+    if event == "READY" then
+        ns.NotifyListeners("READY")
+    elseif event == "SERVER_PRICES_LOADED" then
+        serverSeen = true
+        ns.NotifyListeners("SERVER")
+    else
+        ns.NotifyListeners()
+    end
 end
 
 function ns.HookMidas()
     if midasHooked then return true end
     local api = rawget(_G, "MidasAPI")
     if type(api) ~= "table" or type(api.RegisterCallback) ~= "function" then return false end
-    for _, event in ipairs({ "READY", "SCAN_COMPLETE", "IMPORT_COMPLETE", "SERVER_PRICES_LOADED" }) do
+    -- SCAN_STOPPED: Midas' Quick Scan stores prices without a SCAN_COMPLETE. After a full or price scan both fire
+    -- together and give one callback; an aborted scan gives one harmless extra refresh.
+    for _, event in ipairs({ "READY", "SCAN_COMPLETE", "SCAN_STOPPED", "IMPORT_COMPLETE", "SERVER_PRICES_LOADED" }) do
         pcall(api.RegisterCallback, event, onMidasEvent)
     end
     midasHooked = true

@@ -52,6 +52,8 @@ local function printStatus()
     if #parts > 0 then ns.Print(string.format(L.STATUS_REASONS, table.concat(parts, ", "))) end
 
     ns.Print(string.format(L.STATUS_GUARD, enabledText(db.guard), db.guardPercent, ns.guardHits))
+    ns.Print(string.format(L.STATUS_HIGH_GUARD, enabledText(db.highGuard), db.highGuardPercent,
+        ns.reasonCounts.highguard or 0))
     ns.Print(string.format(L.STATUS_VARIANT, enabledText(db.variantFallback), db.variantStaleDays, ns.variantHits))
 
     local any = false
@@ -99,7 +101,7 @@ local function printItem(text)
         return
     end
     local page = {}
-    for _, metric in ipairs({ "current", "fair", "live" }) do
+    for _, metric in ipairs({ "current", "fair", "live", "quick" }) do
         page[#page + 1] = metric .. " " .. ns.Money(R.MidasPrice(api, key, metric))
     end
     local mage = R.MidasAge(api, key)
