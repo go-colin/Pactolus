@@ -43,6 +43,9 @@
 | REQ-030 | Opt-in upper guard: a non-fair Midas price above `highGuardPercent` (default 300) of fair is answered with fair. | User (0.1.6 alpha 2) | 2 | forever | Off: unchanged; on: `/pactolus status` counts uses. | active |
 | REQ-031 | The Callers page names Auctionator's own callers (disenchant, crafting window). | User (0.1.6 alpha 2) | 3 | forever | Both rows read as such on the Callers page. | active |
 | REQ-032 | `SERVER_PRICES_LOADED` is relayed only to callers answered before it (all routed callers past 64). | User (0.1.6 alpha 2) | 2 | forever | At login an addon that asked nothing shows no new scan time. | active |
+| REQ-033 | Caller rules live in `CallerModule/`: a default for every caller and a file per addon with its own settings and price rule, saved in `PactolusDB.modules` without changing earlier choices. | User: "a new CallerModule folder ... A default for new callers and specific loaded modules" | 1 | forever | Earlier per-addon choices survive the update; a module's setting affects only its caller. | active |
+| REQ-034 | ForeverFishing has an optional 5% auction house cut, off by default, on the prices it receives from any source. | User: "a toggle specifically for the ForeverFishing caller that's off by default" | 2 | forever | On: ForeverFishing gets 95% (rounded down), MasterCraft unchanged; off: unchanged. | active |
+| REQ-035 | Callers of the price API without their own Midas support appear in settings as detected; installed known ones are listed before they ask. | User: "can be configured via settings as they're detected" | 2 | forever | A new addon that asks appears on the Callers page; an uninstalled known addon that never asked does not. | active |
 
 ## Target and API evidence
 
@@ -128,6 +131,7 @@
 | DEC-026 / 2026-12-16 | User request | On Forever, Auctionator's disenchant values ask the public API as `Auctionator` (crafting window: `Reagent Search`), so they are routed; corrects the disenchant wording of DEC-018. | REQ-031 | Read from the installed code, not run. |
 | DEC-027 / 2026-12-16 | User request | Server prices at login no longer count as a change for every caller; replaces that part of DEC-016 and REQ-021. Suffix keys from Auctionator are numeric, so non-English clients work with Auctionator installed. | REQ-032 | |
 | DEC-020 / 2026-12-13 | User request | Claude Code workflow: `AGENTS.md` chooses Tier 1, 2 or 3 per task; Tier 3 keeps this file and the matrix current per slice. The target is always Forever. `docs/HANDOFF.md` is replaced by the matrix resume checkpoint and removed. | all | |
+| DEC-028 / 2026-12-16 | User request | A price rule is allowed per caller, inside its module only; no general AH-cut option, since most callers deduct the cut themselves. Native settings pages, no custom window (`caller-modules/M1-caller-modules.md`). | REQ-033 to REQ-035 | ItemTree and Jettison are no longer pre-listed (they read Midas themselves). |
 
 ## Completion criteria
 

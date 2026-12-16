@@ -11,10 +11,6 @@ ns.CALLER_ID = "Pactolus"
 -- callers recorded automatically (the user can still set others by hand)
 ns.MAX_CALLERS = 64
 ns.MAX_ID_LENGTH = 48
--- callers known from the installed addon set, shown in options before their first request.
--- Baganator has no entry: it reads prices through Syndicator.
-ns.KNOWN_CALLERS = { "Mastercraft", "Syndicator", "OneForAll", "ForeverFishing", "Jettison", "ItemTree" }
-
 ns.MODES = { midas = true, auctionator = true }
 ns.METRICS = { current = true, fair = true, live = true, quick = true }
 ns.POLICIES = { midasFirst = true, unlessStale = true, freshest = true }
@@ -155,7 +151,9 @@ local function sanitize(db)
             if entry.seen ~= nil and type(entry.seen) ~= "number" then entry.seen = nil end
         end
     end
-    db.schema = 1
+    -- schema 2 added db.modules (CallerModule settings); callers[] is unchanged, so an older Pactolus still reads it
+    ns.CallerModules.InitSettings(db)
+    db.schema = 2
 end
 
 function ns.InitDB()
@@ -250,6 +248,7 @@ function ns.SetCaller(id, field, value)
     end
     entry[field] = value
     ns.NotifyListeners()
+    ns.NotifyListeners("CALLER", id) -- the caller itself, also when it has just been switched to pass-through
 end
 
 function ns.ResetCallers()
@@ -257,6 +256,7 @@ function ns.ResetCallers()
     for _, entry in pairs(ns.db.callers) do
         entry.mode, entry.metric = nil, nil
     end
+    ns.CallerModules.Reset()
     ns.NotifyListeners()
 end
 
@@ -321,16 +321,22 @@ function ns.CallerLabel(id)
     if id == "Auctionator" then return string.format(L.CALLER_DISENCHANT, id) end
     local reagents = rawget(_G, "AUCTIONATOR_L_REAGENT_SEARCH") or "Reagent Search"
     if id == reagents then return string.format(L.CALLER_CRAFTING, id) end
+    local module = ns.CallerModules.byID[id]
+    if module and module.nativeMidas then return string.format(L.CALLER_NATIVE_MIDAS, id) end
     return id
 end
 
 -- sorted list for the options page: { id, seen (epoch or nil), known (bool) }
 function ns.CallerList()
     local out, have = {}, {}
-    for _, id in ipairs(ns.KNOWN_CALLERS) do
-        have[id] = true
-        local entry = ns.db and ns.db.callers[id]
-        out[#out + 1] = { id = id, seen = entry and entry.seen or nil, known = true }
+    for _, module in ipairs(ns.CallerModules.list) do
+        -- listed before its first request only when installed and without Midas support of its own
+        if not module.nativeMidas and ns.CallerModules.IsPresent(module) then
+            local id = module.id
+            have[id] = true
+            local entry = ns.db and ns.db.callers[id]
+            out[#out + 1] = { id = id, seen = entry and entry.seen or nil, known = true }
+        end
     end
     if ns.db then
         for id, entry in pairs(ns.db.callers) do

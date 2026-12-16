@@ -3,6 +3,7 @@
 -- Everything else in Auctionator.API.v1 is left alone.
 local addonName, ns = ...
 local R = ns.Resolver
+local Modules = ns.CallerModules
 
 -- the functions as Auctionator defined them; Resolver reads Auctionator through these
 ns.orig = {}
@@ -93,6 +94,7 @@ local function wrapLookup(v, name, what, byLink)
                         if counts and stats then
                             if source == "midas" then stats.midas = stats.midas + 1 else stats.fallback = stats.fallback + 1 end
                         end
+                        if counts then price = Modules.AdjustPrice(callerID, price) end
                         return extract(source, price, age)
                     end
                 elseif counts and stats then
@@ -105,6 +107,10 @@ local function wrapLookup(v, name, what, byLink)
             end
         end
         -- not routed, nothing known, or bad arguments (Auctionator raises its own usage error)
+        if counts and Modules.HasPriceRule(callerID) then
+            local price = orig(callerID, item, ...)
+            return Modules.AdjustPrice(callerID, price)
+        end
         return orig(callerID, item, ...)
     end
     ns.wrapped[#ns.wrapped + 1] = name
@@ -118,6 +124,7 @@ local MAX_LISTENERS = 256
 local MAX_PER_CALLER = 8 -- a caller that registers a fresh function every time must not crowd the others out
 local pending = false
 local pendingAll, pendingReady, pendingServer = false, false, false
+local pendingCallers = {} -- callers whose own settings changed: told whatever their source is
 
 ns.listenerCount = function() return #listeners end
 
@@ -125,19 +132,22 @@ local function flush()
     pending = false
     local all, ready, server = pendingAll, pendingReady, pendingServer
     pendingAll, pendingReady, pendingServer = false, false, false
+    local changed = pendingCallers
+    pendingCallers = {}
     if not ns.db or not ns.db.enabled then return end
-    if not R.Midas() then return end
+    local midas = R.Midas()
     -- everyone when prices really changed; after READY alone only the callers that were answered without Midas
     local everyone = all or (ready and readyAll) or (server and earlyAll)
     local marks, asked = needsReady, early
-    clearMarks()
+    if midas and (all or ready or server) then clearMarks() end
     if server then early, earlyCount, earlyAll = {}, 0, false end
     -- snapshot: a callback may register another listener
     local snapshot = {}
     for i = 1, #listeners do snapshot[i] = listeners[i] end
     for i = 1, #snapshot do
         local l = snapshot[i]
-        if ns.IsRouted(l.id) and (everyone or (ready and marks[l.id]) or (server and (asked[l.id] or marks[l.id]))) then
+        if changed[l.id] or (midas and ns.IsRouted(l.id)
+            and (everyone or (ready and marks[l.id]) or (server and (asked[l.id] or marks[l.id])))) then
             local ok, err = pcall(l.fn)
             if not ok then
                 local handler = geterrorhandler and geterrorhandler()
@@ -149,9 +159,11 @@ end
 
 -- Tell routed callers that prices may have changed. Several requests within half a second give one run.
 -- kind "READY": Midas just became ready (see markNeedsReady); "SERVER": its server prices came in (see markEarly);
--- anything else: its data changed, tell everyone routed.
-function ns.NotifyListeners(kind)
-    if kind == "READY" then pendingReady = true
+-- "CALLER": one caller's own settings changed, tell it alone; anything else: data or settings changed, tell everyone
+-- routed.
+function ns.NotifyListeners(kind, callerID)
+    if kind == "CALLER" then pendingCallers[callerID] = true
+    elseif kind == "READY" then pendingReady = true
     elseif kind == "SERVER" then pendingServer = true
     else pendingAll = true end
     if pending then return end
@@ -227,8 +239,13 @@ function ns.Reinstall()
 end
 
 local midasHooked = false
-local function onMidasEvent(event)
-    if event == "READY" then
+local function onMidasEvent(event, payload)
+    if event == "SCAN_STOPPED" then
+        -- A stored full or price scan has already sent SCAN_COMPLETE, so their stop alone means aborted or failed:
+        -- announcing it would make callers stamp a scan that never happened. A Quick Scan has no other event.
+        local kind = type(payload) == "table" and payload.kind
+        if kind ~= "full" and kind ~= "price" then ns.NotifyListeners() end
+    elseif event == "READY" then
         ns.NotifyListeners("READY")
     elseif event == "SERVER_PRICES_LOADED" then
         serverSeen = true
@@ -242,8 +259,7 @@ function ns.HookMidas()
     if midasHooked then return true end
     local api = rawget(_G, "MidasAPI")
     if type(api) ~= "table" or type(api.RegisterCallback) ~= "function" then return false end
-    -- SCAN_STOPPED: Midas' Quick Scan stores prices without a SCAN_COMPLETE. After a full or price scan both fire
-    -- together and give one callback; an aborted scan gives one harmless extra refresh.
+    -- SCAN_STOPPED is for Midas' Quick Scan, which stores prices without a SCAN_COMPLETE (see onMidasEvent)
     for _, event in ipairs({ "READY", "SCAN_COMPLETE", "SCAN_STOPPED", "IMPORT_COMPLETE", "SERVER_PRICES_LOADED" }) do
         pcall(api.RegisterCallback, event, onMidasEvent)
     end

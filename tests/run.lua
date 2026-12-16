@@ -3,8 +3,9 @@
 -- These are unit checks of the routing logic. They are NOT in-game results.
 
 local realPrint = print
-local FILES = { "Locale.lua", "Core.lua", "Resolver.lua", "Standalone.lua", "Wrapper.lua", "Options.lua", "Commands.lua" }
-local GLOBALS = { "AUCTIONATOR_L_REAGENT_SEARCH", "Auctionator", "MidasAPI", "C_Item", "C_Container", "ItemLocation", "NUM_BAG_SLOTS", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
+local FILES = { "Locale.lua", "Core.lua", "CallerModule/Registry.lua", "CallerModule/Default.lua",
+    "CallerModule/ForeverFishing.lua", "Resolver.lua", "Standalone.lua", "Wrapper.lua", "Options.lua", "Commands.lua" }
+local GLOBALS = { "C_AddOns", "AUCTIONATOR_L_REAGENT_SEARCH", "Auctionator", "MidasAPI", "C_Item", "C_Container", "ItemLocation", "NUM_BAG_SLOTS", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
     "SLASH_PACTOLUS1", "issecretvalue", "InCombatLockdown", "GameTooltip", "MinimalSliderWithSteppersMixin",
     "CreateFrame", "geterrorhandler", "GetLocale", "time", "UIParent" }
 
@@ -123,8 +124,8 @@ local function makeMidas(data)
         callbacks[event][fn] = true
         return true
     end
-    data.fire = function(event)
-        for fn in pairs(callbacks[event] or {}) do fn(event, {}) end
+    data.fire = function(event, payload)
+        for fn in pairs(callbacks[event] or {}) do fn(event, payload or {}) end
     end
     return api
 end
@@ -240,6 +241,12 @@ local function newWorld(opts)
             W.settingsLog.canvas = frame
             return { name = name, GetID = function() return 43 end }
         end
+        S.RegisterVerticalLayoutSubcategory = function(parent, name)
+            W.settingsLog.subcategories = W.settingsLog.subcategories or {}
+            local c = { name = name, parent = parent, GetID = function() return 44 end }
+            W.settingsLog.subcategories[#W.settingsLog.subcategories + 1] = c
+            return c
+        end
         S.RegisterAddOnCategory = function(c) W.settingsLog.registered = c end
         S.OpenToCategory = function(id) W.settingsLog.opened = id end
         _G.Settings = S
@@ -314,7 +321,7 @@ test("TOC lists exactly the files that exist and are tested", function()
     f:close()
     local listed = {}
     for line in toc:gmatch("[^\r\n]+") do
-        if not line:match("^%s*#") and line:match("%.lua$") then listed[#listed + 1] = line:gsub("%s+$", "") end
+        if not line:match("^%s*#") and line:match("%.lua$") then listed[#listed + 1] = (line:gsub("%s+$", ""):gsub("\\", "/")) end
     end
     eq(#listed, #FILES, "file count")
     for i, name in ipairs(FILES) do eq(listed[i], name, "TOC order") end
@@ -853,6 +860,40 @@ test("upper price guard: off by default; on, an inflated price is lowered to the
     eq(#W.errors, 0, "no errors")
 end)
 
+test("both price guards apply as soon as their setting changes, and routed callers are told", function()
+    local ns = boot({ settings = true })
+    W.mData.current[30], W.mData.fair[30], W.mData.lastSeen[30] = 9000, 1000, W.now   -- inflated
+    W.mData.current[31], W.mData.fair[31], W.mData.lastSeen[31] = 100, 1000, W.now    -- freak low
+    local calls = 0
+    v1().RegisterForDBUpdate("Mastercraft", function() calls = calls + 1 end)
+    runTimers()
+    calls = 0
+    local function change(key, value)
+        for _, s in ipairs(W.settingsLog.settings) do
+            if s.key == key then
+                ns.db[key] = value -- as the Settings system does, before the callback
+                s.cb(s, value)
+                runTimers()
+                return
+            end
+        end
+        error("no setting " .. key)
+    end
+    local function price(id) return v1().GetAuctionPriceByItemID("Mastercraft", id) end
+    eq(price(30), 9000)
+    change("highGuard", true)
+    eq(price(30), 1000, "upper guard on")
+    change("highGuardPercent", 1000)
+    eq(price(30), 9000, "limit raised above the price")
+    change("highGuard", false)
+    eq(price(31), 1000)
+    change("guard", false)
+    eq(price(31), 100, "low guard off")
+    change("guard", true)
+    eq(price(31), 1000, "low guard on")
+    eq(calls, 5, "told after every change")
+end)
+
 test("saved variables: upper guard settings repaired", function()
     local ns = boot({ db = { highGuard = "yes", highGuardPercent = 99999 } })
     eq(ns.db.highGuard, false)
@@ -981,6 +1022,26 @@ test("RegisterForDBUpdate: a Midas Quick Scan (SCAN_STOPPED only) reaches routed
     W.mData.fire("SCAN_STOPPED")
     runTimers()
     eq(calls, 2, "a full scan's two events are one callback")
+end)
+
+test("RegisterForDBUpdate: a full or price scan that stored nothing is not announced", function()
+    boot()
+    local calls = 0
+    v1().RegisterForDBUpdate("Mastercraft", function() calls = calls + 1 end)
+    runTimers()
+    calls = 0
+    for _, kind in ipairs({ "full", "price" }) do
+        W.mData.fire("SCAN_STOPPED", { kind = kind })
+        runTimers()
+        eq(calls, 0, "aborted " .. kind .. " scan is silent")
+    end
+    W.mData.fire("SCAN_STOPPED", { kind = "quick" })
+    runTimers()
+    eq(calls, 1, "a quick scan is relayed")
+    W.mData.fire("SCAN_COMPLETE")
+    W.mData.fire("SCAN_STOPPED", { kind = "full" })
+    runTimers()
+    eq(calls, 2, "a stored full scan is relayed once")
 end)
 
 test("RegisterForDBUpdate: the same caller and function is kept once; Auctionator still hears every call", function()
@@ -1414,9 +1475,12 @@ test("options: category, settings, dropdowns, slider and Callers page register",
     local log = W.settingsLog
     eq(log.category.name, "Pactolus")
     eq(log.registered, log.category)
-    eq(#log.settings, 13, "thirteen settings")
+    eq(#log.settings, 14, "thirteen global settings and ForeverFishing's AH cut")
     local keys = {}
-    for _, s in ipairs(log.settings) do keys[s.key] = true; eq(s.tbl, ns.db, "bound to the saved table") end
+    for _, s in ipairs(log.settings) do
+        keys[s.key] = true
+        eq(s.tbl, s.key == "ahCut" and ns.db.modules.ForeverFishing or ns.db, "bound to the saved table")
+    end
     for _, k in ipairs({ "enabled", "defaultMode", "metric", "policy", "staleDays", "guard", "guardPercent", "highGuard", "highGuardPercent", "variantFallback", "variantStaleDays", "standalone", "welcome" }) do check(keys[k], k) end
     eq(#log.sliders, 4, "stale days, both guard percents and variant days sliders")
     eq(log.sliders[2].lo, 10)
@@ -1561,6 +1625,129 @@ test("missing locale key returns the key (never nil)", function()
     eq(ns.L.ADDON_TITLE, "Pactolus", "other locale ignored")
     ns.RegisterLocale("enUS", { NONE = "keine" })
     eq(ns.L.NONE, "keine", "matching locale applied")
+end)
+
+---------------------------------------------------------------------------
+-- caller modules
+---------------------------------------------------------------------------
+local function ahCut(on)
+    W.ns.CallerModules.Set("ForeverFishing", "ahCut", on)
+end
+
+test("caller module: the AH cut is off by default and changes only ForeverFishing", function()
+    boot()
+    W.mData.current[100], W.mData.lastSeen[100] = 4001, W.now
+    eq(W.ns.db.modules.ForeverFishing.ahCut, false, "off by default")
+    eq(v1().GetAuctionPriceByItemID("ForeverFishing", 100), 4001, "off: untouched")
+    ahCut(true)
+    eq(v1().GetAuctionPriceByItemID("ForeverFishing", 100), 3800, "5% off, rounded down")
+    for _, id in ipairs({ "Mastercraft", "OneForAll", "Jettison", "Auctionator", "Reagent Search", "Syndicator", "New" }) do
+        eq(v1().GetAuctionPriceByItemID(id, 100), 4001, id .. " never takes the cut")
+    end
+    eq(v1().GetAuctionAgeByItemID("ForeverFishing", 100), 0, "ages untouched")
+    eq(v1().IsAuctionDataExactByItemID("ForeverFishing", 100), true, "exactness untouched")
+    eq(v1().GetAuctionPriceByItemID("ForeverFishing", 101), nil, "no price stays nil")
+end)
+
+test("caller module: the AH cut covers every source of a price, not the master switch off", function()
+    boot()
+    ahCut(true)
+    W.aData.prices[100] = 2000
+    eq(v1().GetAuctionPriceByItemID("ForeverFishing", 100), 1900, "Auctionator fallback")
+    W.ns.SetCaller("ForeverFishing", "mode", "auctionator")
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
+    eq(v1().GetAuctionPriceByItemID("ForeverFishing", 100), 1900, "pass-through source")
+    W.items.classes[100] = nil
+    local link = "|cffffffff|Hitem:100::::::::|h[x]|h|r"
+    eq(v1().GetAuctionPriceByItemLink("ForeverFishing", link), 1900, "by link")
+    W.ns.db.enabled = false
+    eq(v1().GetAuctionPriceByItemID("ForeverFishing", 100), 2000, "Pactolus off: nothing changes")
+    local ok, err = pcall(v1().GetAuctionPriceByItemID, "ForeverFishing", "100")
+    check(not ok and tostring(err):match("Usage"), "usage error: " .. tostring(err))
+end)
+
+test("caller module: toggling tells that caller to refresh, even on pass-through", function()
+    boot()
+    local ff, mc = 0, 0
+    v1().RegisterForDBUpdate("ForeverFishing", function() ff = ff + 1 end)
+    v1().RegisterForDBUpdate("Mastercraft", function() mc = mc + 1 end)
+    W.ns.SetCaller("ForeverFishing", "mode", "auctionator")
+    runTimers()
+    ff, mc = 0, 0
+    ahCut(true)
+    runTimers()
+    eq(ff, 1, "told")
+    eq(mc, 0, "nobody else")
+    ahCut(true)
+    runTimers()
+    eq(ff, 1, "no change, no callback")
+    W.ns.SetCaller("ForeverFishing", "mode", "midas")
+    W.ns.SetCaller("ForeverFishing", "mode", "auctionator")
+    runTimers()
+    eq(ff, 2, "a changed source refreshes the caller that moved")
+end)
+
+test("caller module: saved settings are upgraded, repaired and reset", function()
+    local ns = boot({ db = { schema = 1, callers = { ForeverFishing = { mode = "auctionator", metric = "fair", seen = 5 } } } })
+    eq(ns.db.schema, 2)
+    eq(ns.db.callers.ForeverFishing.mode, "auctionator", "old choices kept")
+    eq(ns.db.callers.ForeverFishing.metric, "fair")
+    eq(ns.db.callers.ForeverFishing.seen, 5)
+    eq(ns.db.modules.ForeverFishing.ahCut, false)
+    ns = boot({ db = { modules = { ForeverFishing = { ahCut = "yes" }, Later = { x = 1 } } } })
+    eq(ns.db.modules.ForeverFishing.ahCut, false, "junk repaired")
+    eq(ns.db.modules.Later.x, 1, "an unknown module's settings are kept")
+    ns = boot({ db = { modules = "junk" } })
+    eq(ns.db.modules.ForeverFishing.ahCut, false)
+    ns = boot({ db = { modules = { ForeverFishing = { ahCut = true } } } })
+    local bound = ns.db.modules.ForeverFishing
+    eq(bound.ahCut, true, "a saved true is kept")
+    ns.ResetCallers()
+    eq(ns.db.modules.ForeverFishing, bound, "same table: the settings control stays bound")
+    eq(bound.ahCut, false, "reset")
+end)
+
+test("caller module: its settings page, status line and item decision", function()
+    local ns = boot({ settings = true })
+    eq(#W.settingsLog.subcategories, 1)
+    eq(W.settingsLog.subcategories[1].name, "ForeverFishing")
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
+    v1().GetAuctionPriceByItemID("ForeverFishing", 100)
+    local setting
+    for _, s in ipairs(W.settingsLog.settings) do if s.key == "ahCut" then setting = s end end
+    local calls = 0
+    v1().RegisterForDBUpdate("ForeverFishing", function() calls = calls + 1 end)
+    runTimers()
+    calls = 0
+    ns.db.modules.ForeverFishing.ahCut = true -- as the Settings system does, before the callback
+    setting.cb(setting, true)
+    runTimers()
+    eq(calls, 1)
+    W.printed = {}
+    ns.HandleSlash("status")
+    ns.HandleSlash("item 100")
+    local out = table.concat(W.printed, "\n")
+    check(out:find("ForeverFishing: midas, current, " .. ns.L.FF_AHCUT_SHORT, 1, true), "status: " .. out)
+    check(out:find("38s 00c", 1, true), "item shows the net price: " .. out)
+end)
+
+test("callers: known addons are listed when installed, others when they ask", function()
+    local ns = boot()
+    local loaded = { ForeverFishing = true }
+    _G.C_AddOns = { IsAddOnLoaded = function(name) return loaded[name] or false end }
+    local function ids()
+        local out = {}
+        for _, c in ipairs(ns.CallerList()) do out[#out + 1] = c.id end
+        return table.concat(out, ",")
+    end
+    eq(ids(), "ForeverFishing", "only what is installed")
+    v1().GetAuctionPriceByItemID("SomeAddon", 1)
+    v1().GetAuctionAgeByItemID("Jettison", 1)
+    eq(ids(), "ForeverFishing,Jettison,SomeAddon", "and whoever asks")
+    eq(ns.CallerLabel("Jettison"), "Jettison (reads Midas)")
+    _G.C_AddOns = nil
+    check(ids():find("Mastercraft", 1, true), "without the API every known addon is listed")
+    check(not ids():find("ItemTree", 1, true), "addons that read Midas themselves are not listed until they ask")
 end)
 
 realPrint(string.format("\n%d passed, %d failed", passed, #failures))

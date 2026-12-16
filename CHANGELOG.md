@@ -1,22 +1,21 @@
 # Pactolus changelog
 
-## 0.1.6 - alpha 2
+## 0.1.6 - alpha 3
 
-Test build: other addons refresh after a Midas Quick Scan, there are two new price options, and logins are quieter.
+Test build: an optional auction house cut for Forever Fishing, and an aborted Midas scan no longer makes addons refresh.
 
 ### Added
-- Price choice "Quick sell": Midas' price for selling fast. Current lowest stays the default.
-- "Guard against inflated prices", off by default: a price above 300% of Midas' fair price (adjustable) is replaced by the fair price.
-- The Callers page says what "Auctionator" (disenchant values) and "Reagent Search" (crafting costs) are.
+- Forever Fishing: optionally take the 5% auction house cut off the prices it gets (Settings > AddOns > Pactolus > ForeverFishing), off by default. No other addon is affected.
 
 ### Changed
-- When Midas loads its server prices at login, only addons that had already asked for a price are told to refresh.
+- The Callers page lists the addons you have installed and any addon that asks for a price. ItemTree and Jettison read Midas themselves and appear only if they ask.
+- Your earlier per-addon choices are kept.
 
 ### Fixed
-- Prices saved by a Midas Quick Scan now reach other addons without waiting.
+- A full or price scan that was aborted or failed is no longer announced to other addons as a new scan.
 
 ### Known limits
-- Test build, not tested in game yet. Please report anything that behaves differently from 0.1.5.
+- Test build, the changes above are not tested in game yet. Please report anything that behaves differently from alpha 2.
 - Disenchant values use Midas prices. Auctionator's own auction price line in tooltips still shows Auctionator's numbers.
 - Suffix gear on non-English clients needs Auctionator installed to be priced per variant.
 - MasterCraft and OneForAll ask for gear by item ID, so they get the cheapest variant.

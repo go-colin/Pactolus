@@ -62,12 +62,13 @@ L.POLICY_FRESHEST = "Whichever is newer"
 
 -- options: Callers page
 L.CALLERS_TITLE = "Callers"
-L.CALLERS_HELP = "Addons that ask Auctionator for prices, by the name they use. Choose per addon whether it gets Midas prices or Auctionator's. Baganator reads prices through Syndicator, so set Syndicator for both. Counters count price requests since login."
+L.CALLERS_HELP = "Addons that ask Auctionator for prices, by the name they use. Choose per addon whether it gets Midas prices or Auctionator's. Baganator reads prices through Syndicator, so set Syndicator for both. Addons with rules of their own have a page under Pactolus. Counters count price requests since login."
 L.COL_ADDON = "Addon"
 L.COL_SOURCE = "Price source"
 L.COL_PRICE = "Midas price"
 L.CALLER_DISENCHANT = "%s (disenchant)"
 L.CALLER_CRAFTING = "%s (crafting)"
+L.CALLER_NATIVE_MIDAS = "%s (reads Midas)"
 L.NOT_SEEN = "(not seen yet)"
 L.DEFAULT_FMT = "Default (%s)"
 L.STATS_FMT = "%d requests: %d Midas, %d fallback, %d pass-through"
@@ -82,6 +83,11 @@ L.TIP_SOURCE_NO_AUCTIONATOR = "Auctionator is not installed, so Midas is the onl
 L.MODE_MIDAS_ONLY = "Midas (only source)"
 L.TIP_PRICE_TITLE = "Midas price"
 L.TIP_PRICE_BODY = "Click to cycle: default, current lowest, fair market, live, quick sell."
+
+-- caller modules
+L.OPT_FF_AHCUT = "Take the 5% auction house cut off prices"
+L.OPT_FF_AHCUT_TIP = "Forever Fishing values a catch at the full auction price. When on, it gets 95% of the price, what a sale at your faction's auction house would pay you. Other addons are not affected."
+L.FF_AHCUT_SHORT = "5% AH cut"
 
 -- messages
 L.OPTIONS_UNAVAILABLE = "The settings menu is not available yet. Your choices are kept."

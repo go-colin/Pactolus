@@ -51,8 +51,9 @@ All tiers: keep design review, offline tests, the validator and in-game results 
 
 | Path | Role |
 |---|---|
-| `Pactolus.toc` | Load order: Locale, Core, Resolver, Standalone, Wrapper, Options, Commands. Every root `.lua` must be listed. |
+| `Pactolus.toc` | Load order: Locale, Core, CallerModule, Resolver, Standalone, Wrapper, Options, Commands. Every `.lua` must be listed. |
 | `Core.lua` | Namespace, `ns.DEFAULTS` and `InitDB` sanitising, caller registry, `ns.Route`, misses, event hub |
+| `CallerModule/` | `Registry.lua` (module settings and price rules), `Default.lua` (known addons), one file per addon with rules |
 | `Resolver.lua` | `R.Decide` (source, price, age, reason), Midas and Auctionator reads, `ResolveLink`, `NeverListed` |
 | `Standalone.lua` | Stand-in `Auctionator.API.v1` (only with Midas present and no Auctionator) |
 | `Wrapper.lua` | Wraps the 7 API functions; relays Midas events to routed callers |

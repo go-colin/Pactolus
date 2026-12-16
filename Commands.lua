@@ -63,6 +63,8 @@ local function printStatus()
         if item.seen or override or (st and st.asked > 0) then
             any = true
             local line = string.format("  %s: %s, %s", item.id, mode, metric)
+            local extras = ns.CallerModules.ActiveText(item.id)
+            if extras ~= "" then line = line .. ", " .. extras end
             if st and st.asked > 0 then
                 line = line .. "  " .. string.format(L.STATS_FMT, st.asked, st.midas, st.fallback, st.pass)
             end
@@ -121,11 +123,14 @@ local function printItem(text)
             else
                 local source, price, _, reason = R.Decide(t, metric, true)
                 if source then
+                    price = ns.CallerModules.AdjustPrice(item.id, price)
                     text2 = string.format("%s %s (%s)", source, ns.Money(price), L["REASON_" .. tostring(reason)])
                 else
                     text2 = L.NONE
                 end
             end
+            local extras = ns.CallerModules.ActiveText(item.id)
+            if extras ~= "" then text2 = text2 .. ", " .. extras end
             ns.Print("  -> " .. item.id .. ": " .. text2)
         end
     end

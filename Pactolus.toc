@@ -24,6 +24,9 @@
 
 Locale.lua
 Core.lua
+CallerModule\Registry.lua
+CallerModule\Default.lua
+CallerModule\ForeverFishing.lua
 Resolver.lua
 Standalone.lua
 Wrapper.lua

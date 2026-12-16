@@ -17,7 +17,8 @@ Named after the river whose golden sands gave Midas his gold, and the river he w
 - Sanity guard: a freak low price (a 1c listing, a typo) is replaced by Midas's fair price.
 - Upper price guard (off by default): a price far above Midas's fair price is replaced by the fair price.
 - Works without Auctionator: the other addons then get an Auctionator-compatible price service backed by Midas alone, so their Auctionator options stay switched on.
-- Per-addon control on the Callers page: send any addon back to Auctionator, or give it its own price type.
+- Per-addon control on the Callers page: send any addon back to Auctionator, or give it its own price type. Installed addons and any addon that asks for a price are listed.
+- Forever Fishing: optionally take the 5% auction house cut off the prices it gets (Settings > AddOns > Pactolus > ForeverFishing, off by default). No other addon is affected.
 - Small footprint: no network access and no secure-action code. Pactolus only wraps Auctionator's API calls and keeps its own saved variables.
 
 ## Requirements
@@ -53,7 +54,7 @@ Open **Settings > AddOns > Pactolus**, or type `/pactolus`.
 
 ## How it works
 
-Auctionator's public API takes a caller ID with every call. Pactolus replaces the price, age and "is exact" functions on `Auctionator.API.v1` with wrappers that look at the caller ID, decide a source (Midas or Auctionator) from the settings, and return that source's answer; anything it cannot answer goes to the original function. The decision logic lives in `Resolver.lua`, the wrapping in `Wrapper.lua`, the stand-in API used when Auctionator is missing in `Standalone.lua`, the settings pages in `Options.lua`, and the slash commands in `Commands.lua`.
+Auctionator's public API takes a caller ID with every call. Pactolus replaces the price, age and "is exact" functions on `Auctionator.API.v1` with wrappers that look at the caller ID, decide a source (Midas or Auctionator) from the settings, and return that source's answer; anything it cannot answer goes to the original function. The decision logic lives in `Resolver.lua`, the wrapping in `Wrapper.lua`, the stand-in API used when Auctionator is missing in `Standalone.lua`, the per-addon rules in `CallerModule/`, the settings pages in `Options.lua`, and the slash commands in `Commands.lua`.
 
 ## Development
 
@@ -71,6 +72,7 @@ Layout:
 
 ```
 Pactolus.toc, *.lua, Media/    the addon (what ships)
+CallerModule/                  one file per addon that needs a rule of its own
 LICENSE, CHANGELOG.md          ship with the addon
 tests/                         offline test suite
 tools/                         release checks

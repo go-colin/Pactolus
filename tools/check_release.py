@@ -111,10 +111,14 @@ def main():
     for name in listed:
         if not exists(name):
             fail("%s lists %s, which does not exist" % (toc_name, name))
-    root_lua = sorted(name for name in os.listdir(ROOT) if name.endswith(".lua"))
-    for name in root_lua:
+    folders = sorted({name.split("/")[0] for name in listed if "/" in name})
+    lua = [name for name in os.listdir(ROOT) if name.endswith(".lua")]
+    for folder in folders:
+        if os.path.isdir(os.path.join(ROOT, folder)):
+            lua += ["%s/%s" % (folder, name) for name in os.listdir(os.path.join(ROOT, folder))]
+    for name in sorted(lua):
         if name not in listed:
-            fail("%s is in the repository root but not listed in %s" % (name, toc_name))
+            fail("%s is in the addon but not listed in %s" % (name, toc_name))
 
     # one version, everywhere
     match = re.search(r'^ns\.version\s*=\s*"([^"]+)"', read("Core.lua"), re.M)
@@ -155,7 +159,7 @@ def main():
         package_as, ignore = parse_pkgmeta(read(".pkgmeta"))
         if package_as != addon:
             fail(".pkgmeta package-as is %r, expected %r" % (package_as, addon))
-        expected = set(listed) | {toc_name, "LICENSE", "CHANGELOG.md", "Media", ".pkgmeta", ".git"}
+        expected = set(listed) | set(folders) | {toc_name, "LICENSE", "CHANGELOG.md", "Media", ".pkgmeta", ".git"}
         for name in sorted(os.listdir(ROOT)):
             if name not in expected and name not in ignore:
                 fail("%s would be packaged but is not part of the addon; add it to .pkgmeta ignore" % name)

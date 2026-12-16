@@ -42,6 +42,7 @@ Named after the river whose golden sands gave Midas his gold, and the river he w
 * Works without Auctionator: if it is not installed, Pactolus answers in its place, so MasterCraft, OneForAll and Syndicator keep their Auctionator options and still get Midas prices (switch in settings, on by default).
 * Ages are exact: Midas data from a few hours ago reads as fresh, not "1 day old".
 * Per-addon control: send any addon back to Auctionator, or give it a different price type, on the Callers page.
+* Forever Fishing: optionally take the 5% auction house cut off the prices it gets (off by default). No other addon is affected.
 
 ### Requirements
 

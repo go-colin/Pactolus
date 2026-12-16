@@ -247,6 +247,24 @@ local function addDropdown(variable, key, name, tooltip, default, choices)
     Settings.CreateDropdown(category, setting, options, tooltip)
 end
 
+-- one native page per caller module that has settings of its own
+local function buildModulePages()
+    if not Settings.RegisterVerticalLayoutSubcategory then return end
+    for _, module in ipairs(ns.CallerModules.list) do
+        if module.options then
+            local sub = Settings.RegisterVerticalLayoutSubcategory(category, module.id)
+            for _, option in ipairs(module.options) do
+                local setting = Settings.RegisterAddOnSetting(sub, "PACTOLUS_" .. module.id .. "_" .. option.key,
+                    option.key, ns.db.modules[module.id], Settings.VarType.Boolean, L[option.label], option.default)
+                if setting and setting.SetValueChangedCallback then
+                    setting:SetValueChangedCallback(function() ns.NotifyListeners("CALLER", module.id) end)
+                end
+                Settings.CreateCheckbox(sub, setting, L[option.tooltip])
+            end
+        end
+    end
+end
+
 local started = false
 
 function ns.BuildOptions()
@@ -349,6 +367,8 @@ function ns.BuildOptions()
     if Settings.RegisterCanvasLayoutSubcategory then
         callersCategory = Settings.RegisterCanvasLayoutSubcategory(category, buildCallersFrame(), L.CALLERS_TITLE)
     end
+
+    buildModulePages()
 
     Settings.RegisterAddOnCategory(category)
     registered = true
