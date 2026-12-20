@@ -103,7 +103,7 @@ local function printItem(text)
         return
     end
     local page = {}
-    for _, metric in ipairs({ "current", "fair", "live", "quick" }) do
+    for _, metric in ipairs({ "current", "fair", "live", "quick", "depth" }) do
         page[#page + 1] = metric .. " " .. ns.Money(R.MidasPrice(api, key, metric))
     end
     local mage = R.MidasAge(api, key)
@@ -149,7 +149,42 @@ local function missName(entry)
     return name or string.format(L.MISSES_ITEM_FALLBACK, tostring(entry.key))
 end
 
+local SCAN_MAX = 500 -- what Midas' RequestScan takes at most
+
+-- Ask Midas for a quick scan of the items on the misses list. Midas does the scanning and decides when it may.
+local function scanMisses()
+    local api = R.Midas()
+    if not (api and type(api.RequestScan) == "function") then
+        ns.Print(L.MISSES_SCAN_NOMIDAS)
+        return
+    end
+    local ids, seen = {}, {}
+    for _, e in ipairs(ns.MissList()) do
+        -- a suffix variant is scanned through its base item
+        if type(e.id) == "number" and not seen[e.id] and #ids < SCAN_MAX then
+            seen[e.id] = true
+            ids[#ids + 1] = e.id
+        end
+    end
+    if #ids == 0 then
+        ns.Print(L.MISSES_SCAN_EMPTY)
+        return
+    end
+    local ok, started, reason = pcall(api.RequestScan, "quick", ids)
+    if ok and started then
+        ns.Print(string.format(L.MISSES_SCAN_STARTED, #ids))
+        return
+    end
+    if not ok then reason = "unsupported" end
+    local text = reason == "empty" and L.MISSES_SCAN_EMPTY or rawget(L, "MISSES_SCAN_" .. tostring(reason))
+    ns.Print(text or string.format(L.MISSES_SCAN_OTHER, tostring(reason)))
+end
+
 local function printMisses(arg)
+    if arg == "scan" then
+        scanMisses()
+        return
+    end
     if arg == "clear" then
         ns.ClearMisses()
         ns.Print(L.MISSES_CLEARED)
@@ -222,6 +257,7 @@ local function printHelp()
     ns.Print("  /pactolus on | off  " .. L.HELP_ONOFF)
     ns.Print("  /pactolus misses  " .. L.HELP_MISSES)
     ns.Print("  /pactolus welcome  " .. L.HELP_WELCOME)
+    ns.Print("  /pactolus badge  " .. L.HELP_BADGE)
 end
 
 local function handle(msg)
@@ -239,6 +275,12 @@ local function handle(msg)
         printItem(rest)
     elseif command == "misses" then
         printMisses((rest or ""):lower())
+    elseif command == "badge" then
+        if ns.db then
+            ns.FFBadge.ResetPosition()
+            ns.CallerModules.Set("ForeverFishing", "ahBadge", true)
+            ns.Print(L.BADGE_RESET)
+        end
     elseif command == "welcome" then
         local arg = (rest or ""):lower()
         if (arg == "on" or arg == "off") and ns.db then
@@ -251,6 +293,7 @@ local function handle(msg)
         if ns.db then
             ns.db.enabled = (command == "on")
             ns.NotifyListeners()
+            ns.CallerModules.RefreshDisplays()
             ns.Print(string.format(L.ENABLED_NOW, enabledText(ns.db.enabled)))
         end
     else

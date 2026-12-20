@@ -91,13 +91,13 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
 
 ## Resume checkpoint
 
-- Updated by / at: Claude, 2026-12-16
+- Updated by / at: Claude, 2026-12-20
 - Repository / branch: `go-colin/Pactolus`, `main`
-- Exact HEAD revision: 8cc266a (`v0.1.6-alpha4`)
-- Working tree: clean once the `v0.1.6-beta1` release commit is made
-- Current slice: none; S19 to S25 are released in 0.1.6 beta 1
-- Next executable action: Colin tests beta 1 in game (V-025, V-027, V-029, V-031, V-033; Quick Scan and aborted scan not yet tested)
-- Last verified state: V-032 (93 tests) and `check_release.py --tag v0.1.6-beta1`. In game (Colin, 2026-12-16, alpha 4): quick sell works and GearWise was listed on the Callers page by itself; the guards behaved as percent of fair, which led to DEC-030; the reworked guards are not run
+- Exact HEAD revision: 389e273 (`v0.1.6-beta1`) plus the 0.1.7 alpha 1 release commit (`v0.1.7-alpha1`)
+- Working tree: clean once the `v0.1.7-alpha1` release commit is made (the untracked `docs/plans/pactolus/v0.2.0/` plan is not part of it)
+- Current slice: none; 0.1.7 alpha 1 holds lighter lookups, `/pactolus misses scan`, the cheapest units average price, the AH-close refresh and the ForeverFishing cut badge
+- Next executable action: Colin tests alpha 1 in game (misses scan at the auction house, cheapest units average per caller, ForeverFishing badge, AH-close refresh); earlier unrun rows V-025 to V-033 still apply
+- Last verified state: 101 offline tests pass and `check_release.py --tag v0.1.7-alpha1` passes; mutation-checked; in game: not run
 - Open questions / blockers: Q-002 (Midas-native callers default), Q-003 answered (DEC-025), Q-004 (testing route), Q-005 (locales)
 - Decisions to retain: DEC-001 to DEC-030 (REQUIREMENTS.md)
 - Testing choice: pending (Witchcraft vs UIForever); ask when in-game testing starts
@@ -147,3 +147,4 @@ Validation statuses: `pass`, `fail`, `not run`, `not applicable` (with reason), 
 - 0.1.6 beta 1 (2026-12-16, released as pre-release `v0.1.6-beta1`): aggregate changelog of alphas 1 to 4; documentation brought up to date; offline test suite audited and tightened.
 - 0.1.6 beta 1 fix (2026-12-16): guards reworded and reworked as percent below / above fair (DEC-030, S25). 93 tests pass offline; in game: not run (V-033).
 - 0.1.6 beta 1 fix (2026-12-16): the live price choice skips a reading Midas marks as overtaken (`current = false`). 93 tests pass offline; in game: not run (V-033).
+- 0.1.7 alpha 1 (2026-12-20): lighter price lookups (cheap stale check, no guards for age and exact lookups; no price cache), `/pactolus misses scan` (Midas `RequestScan("quick", ids)`), price choice "Cheapest units average" (`depth`, `depthUnits` setting, Midas `GetDepth`), plus the AH_CLOSED refresh and the ForeverFishing cut badge (15% neutral option). Colin approved all three on 2026-12-20 (scan "may be moot" since Midas is the provider; tested anyway). 101 tests pass offline; in game: not run.

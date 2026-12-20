@@ -21,6 +21,7 @@ local function metricLabel(metric)
     if metric == "fair" then return L.METRIC_FAIR end
     if metric == "live" then return L.METRIC_LIVE end
     if metric == "quick" then return L.METRIC_QUICK end
+    if metric == "depth" then return L.METRIC_DEPTH end
     return L.METRIC_CURRENT
 end
 
@@ -35,7 +36,7 @@ local function cycle(list, current)
     return nextValue
 end
 local MODE_CYCLE = { false, "midas", "auctionator" }
-local METRIC_CYCLE = { false, "current", "fair", "live", "quick" }
+local METRIC_CYCLE = { false, "current", "fair", "live", "quick", "depth" }
 
 ---------------------------------------------------------------------------
 -- Callers page
@@ -269,7 +270,7 @@ local function buildModulePages()
                 local setting = Settings.RegisterAddOnSetting(sub, "PACTOLUS_" .. module.id .. "_" .. option.key,
                     option.key, ns.db.modules[module.id], Settings.VarType.Boolean, L[option.label], option.default)
                 if setting and setting.SetValueChangedCallback then
-                    setting:SetValueChangedCallback(function() ns.NotifyListeners("CALLER", module.id) end)
+                    setting:SetValueChangedCallback(function() ns.CallerModules.Changed(module.id) end)
                 end
                 Settings.CreateCheckbox(sub, setting, L[option.tooltip])
             end
@@ -305,6 +306,7 @@ function ns.BuildOptions()
         { "fair", L.METRIC_FAIR },
         { "live", L.METRIC_LIVE },
         { "quick", L.METRIC_QUICK },
+        { "depth", L.METRIC_DEPTH },
     })
 
     addDropdown("POLICY", "policy", L.OPT_POLICY, L.OPT_POLICY_TIP, D.policy, {
@@ -368,6 +370,11 @@ function ns.BuildOptions()
             end)
         end
         Settings.CreateSlider(category, vdays, vOptions, L.OPT_VARIANT_DAYS_TIP)
+    end
+
+    if Settings.CreateSlider and Settings.CreateSliderOptions then
+        local units = addSetting("DEPTH_UNITS", "depthUnits", Settings.VarType.Number, L.OPT_DEPTH_UNITS, D.depthUnits)
+        Settings.CreateSlider(category, units, Settings.CreateSliderOptions(ns.DEPTH_MIN, ns.DEPTH_MAX, 1), L.OPT_DEPTH_UNITS_TIP)
     end
 
     local standalone = addSetting("STANDALONE", "standalone", Settings.VarType.Boolean, L.OPT_STANDALONE, D.standalone)

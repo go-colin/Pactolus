@@ -11,14 +11,14 @@ Named after the river whose golden sands gave Midas his gold, and the river he w
 ## Features
 
 - Wraps `Auctionator.API.v1` price, age and "is exact" lookups, and relays Midas price updates so other addons refresh on their own.
-- Price type: current lowest (default), fair market, live, or quick sell (Midas's price for selling fast).
+- Price type: current lowest (default), fair market, live, quick sell (Midas's price for selling fast), or cheapest units average (what buying a few units costs, from Midas' last full scan).
 - Fallback rule: Midas unless its data is older than a limit you set *and* Auctionator's is newer. "Always Midas" and "newest data wins" are also available.
 - Random-suffix gear ("of the Beast") is priced per variant: the key comes from Auctionator when it is installed, otherwise from the suffix in the item's name. A variant whose Midas data is old uses the any-suffix price instead.
 - Sanity guard: a price more than 75% below Midas's fair price (a 1c listing, a typo) is replaced by the fair price (adjustable).
 - Upper price guard (off by default): a price more than 200% above Midas's fair price is replaced by the fair price (adjustable).
 - Works without Auctionator: the other addons then get an Auctionator-compatible price service backed by Midas alone, so their Auctionator options stay switched on.
 - Per-addon control on the Callers page: send any addon back to Auctionator, or give it its own price type. Installed addons and any addon that asks for a price are listed, as soon as it asks, with the addon's folder name when it asks under another one.
-- Forever Fishing: optionally take the 5% auction house cut off the prices it gets (Settings > AddOns > Pactolus > ForeverFishing, off by default). No other addon is affected.
+- Forever Fishing: optionally take the auction house cut off the prices it gets (off by default; 5%, or 15% for a neutral auction house). A small badge on its journal shows the cut and changes it with a click; drag it to move it, right-click to hide it (`/pactolus badge` brings it back). No other addon is affected.
 - Small footprint: no network access and no secure-action code. Pactolus only wraps Auctionator's API calls and keeps its own saved variables.
 
 ## Requirements
@@ -40,7 +40,7 @@ Open **Settings > AddOns > Pactolus**, or type `/pactolus`.
 | `/pactolus callers` | Open the Callers page |
 | `/pactolus status` | What is wrapped, and what each addon received this session |
 | `/pactolus item <id or link>` | Compare Auctionator and Midas for one item; shows the variant for suffix gear |
-| `/pactolus misses` | Items Midas had no price for this session; soulbound, quest and key items are left out, and so are bind-on-equip items you own as a bound copy (equipped or in your bags) (`clear` empties the list) |
+| `/pactolus misses` | Items Midas had no price for this session; soulbound, quest and key items are left out, and so are bind-on-equip items you own as a bound copy (equipped or in your bags) (`clear` empties the list; `scan` asks Midas to scan them, with the auction house open) |
 | `/pactolus on` / `off` | Switch Pactolus on or off |
 | `/pactolus welcome [on/off]` | Show the login status message, or turn it on or off |
 

@@ -127,6 +127,29 @@ function R.LastScan()
     return nil
 end
 
+-- The average price of the cheapest N units on the auction house, from Midas' offer book (its last full scan), where N is
+-- the depthUnits setting. Fewer than N listed: the average of what is listed. nil when there is no usable book: not a
+-- plain item ID (a suffix variant has no book of its own), no book, or one older than staleDays.
+function R.DepthPrice(api, itemID)
+    if type(itemID) ~= "number" then return nil end
+    local d = safe(api.GetDepth, itemID)
+    if type(d) ~= "table" or type(d.levels) ~= "table" then return nil end
+    local db, D = ns.db, ns.DEFAULTS
+    local limit = (db and db.staleDays or D.staleDays) * 86400
+    if type(d.ts) ~= "number" or time() - d.ts > limit then return nil end
+    local want = (db and db.depthUnits) or D.depthUnits
+    local units, cost = 0, 0
+    for _, level in ipairs(d.levels) do
+        local price, qty = level.price, level.qty
+        if type(price) ~= "number" or price <= 0 or type(qty) ~= "number" or qty < 1 then return nil end
+        local take = math.min(qty, want - units)
+        units, cost = units + take, cost + take * price
+        if units >= want then break end
+    end
+    if units < 1 then return nil end
+    return cost / units
+end
+
 -- copper (integer) or nil
 function R.MidasPrice(api, itemID, metric)
     local price
@@ -139,6 +162,9 @@ function R.MidasPrice(api, itemID, metric)
         if live and live.current ~= false then price = live.low end
         if type(price) ~= "number" then price = safe(api.GetCurrentPrice, itemID) end
         if type(price) ~= "number" and live then price = live.low end
+    elseif metric == "depth" then
+        price = R.DepthPrice(api, itemID)
+        if type(price) ~= "number" then price = safe(api.GetCurrentPrice, itemID) end
     elseif metric == "quick" then
         price = safe(api.GetQuickSellPrice, itemID)
         if type(price) ~= "number" then price = safe(api.GetCurrentPrice, itemID) end
@@ -174,6 +200,17 @@ function R.MidasAge(api, itemID)
         end
     end
     return age
+end
+
+-- An upper bound on the age: whole days since the midnight that starts the day of Midas' newest daily row (its own
+-- "last seen"), from one call. The exact age (MidasAge) can only be lower, so an item that is fresh by this count is
+-- fresh. nil when Midas has no such day.
+function R.MidasCoarseAge(api, itemID)
+    local info = safe(api.GetMarketInfo, itemID)
+    if type(info) == "table" and type(info.lastSeen) == "number" then
+        return max(0, floor((time() - info.lastSeen) / 86400))
+    end
+    return nil
 end
 
 ---------------------------------------------------------------------------
@@ -215,12 +252,14 @@ end
 -- Decision
 ---------------------------------------------------------------------------
 
+-- what: "price" (default), "age" or "exact". An age or exactness lookup only needs the source, so the price guards
+-- are skipped for it, and an exactness lookup stops as soon as Midas has a price (any source having one answers it).
 -- Returns source, price, age, reason.
 --   source: "midas" | "auctionator" | nil (neither has a price)
 --   age: whole days (only computed when needAge or the policy needs it)
 --   reason: "midas" | "guard" (Midas, price lifted to fair) | "highguard" (Midas, price lowered to fair) | "anysuffix" (variant answered with the any-suffix price) | "nomidas" (Midas has no price) |
 --           "midasdown" (Midas not loaded or not ready) | "stale" | "fresher" | "none" (nobody has a price)
-function R.Decide(item, metric, needAge)
+function R.Decide(item, metric, needAge, what)
     local db = ns.db
     local api = R.Midas()
     local t = target(item)
@@ -264,11 +303,13 @@ function R.Decide(item, metric, needAge)
         if not mprice then return nil, nil, nil, "none" end
     end
 
+    if what == "exact" then return "midas", mprice, nil, mreason end
+
     -- sanity guard: a lone mispriced listing (1c, a typo) drags "current" far under what the item really sells
     -- for; when it is more than guardBelow percent under Midas' fair price, the fair price is used instead
     local guardOn = db and db.guard
     if guardOn == nil then guardOn = D.guard end
-    if guardOn and metric ~= "fair" then
+    if guardOn and metric ~= "fair" and what ~= "age" then
         local fair = R.MidasPrice(api, key, "fair")
         local below = (db and db.guardBelow) or D.guardBelow
         if fair and mprice * 100 < fair * (100 - below) then
@@ -277,7 +318,7 @@ function R.Decide(item, metric, needAge)
     end
 
     -- upper guard (off unless chosen): a thin listing far above what the item really sells for is lowered to fair
-    if db and db.highGuard and metric ~= "fair" then
+    if db and db.highGuard and metric ~= "fair" and what ~= "age" then
         local fair = R.MidasPrice(api, key, "fair")
         local above = db.highGuardAbove or D.highGuardAbove
         if fair and mprice * 100 > fair * (100 + above) then
@@ -288,6 +329,13 @@ function R.Decide(item, metric, needAge)
     local policy = db and db.policy or D.policy
     if policy == "midasFirst" then
         return "midas", mprice, needAge and R.MidasAge(api, key) or nil, mreason
+    end
+
+    -- A price lookup under unlessStale only needs to know whether Midas is stale. One cheap read answers "fresh" for
+    -- almost every item; only then are Auctionator and the exact age asked (the answer is the same either way).
+    if policy == "unlessStale" and not needAge and ns.HasRealAuctionator() then
+        local coarse = R.MidasCoarseAge(api, key)
+        if coarse ~= nil and coarse <= (db and db.staleDays or D.staleDays) then return "midas", mprice, nil, mreason end
     end
 
     -- Ages are only worked out when something reads them: with no Auctionator price Midas answers alone, and the

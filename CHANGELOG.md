@@ -1,29 +1,22 @@
 # Pactolus changelog
 
-## 0.1.6 - beta 1
+## 0.1.7 - alpha 1
 
-New price options, an optional auction house cut for Forever Fishing, a Callers page that follows the addons you actually run, and fewer needless refreshes. Everything since 0.1.5.
+Test build: lighter price lookups, a scan for items Midas has no price for, a new price choice, a Forever Fishing cut badge and a refresh when the auction house closes.
 
 ### Added
-- Price choice "Quick sell": Midas' price for selling fast. Current lowest stays the default.
-- "Guard against inflated prices", off by default: a price more than 200% above Midas' fair price (adjustable) is replaced by the fair price.
-- Forever Fishing: optionally take the 5% auction house cut off its prices (Settings > AddOns > Pactolus > ForeverFishing), off by default. No other addon is affected.
-- The Callers page names the addon folder behind a request when it differs from the name the addon sends, and says what "Auctionator" and "Reagent Search" are.
+- `/pactolus misses scan` asks Midas to scan the items it had no price for (open the auction house first). Their prices reach other addons when the scan ends.
+- Price choice "Cheapest units average": what buying a few units costs, from Midas' last full scan (5 units by default, adjustable). Without a recent full scan it gives the current lowest price.
+- Forever Fishing: a neutral auction house option (15% instead of 5%), and a small badge on its journal that shows the cut and changes it with a click. Drag it to move it, right-click to hide it (`/pactolus badge` brings it back).
 
 ### Changed
-- Both price guards are now set the way Midas words it: percent below fair (default -75%) and percent above fair (default +200%). Your old settings are converted and behave as before.
-- The Callers page lists your installed addons and any addon that asks for a price, as soon as it asks. ItemTree and Jettison read Midas themselves and appear only if they ask. Your earlier choices are kept.
-- Lighter on bulk price lookups from bag and inventory addons.
-- At login, only addons that had already asked for a price are told to refresh.
-
-### Fixed
-- The "Live" price choice no longer answers with an old reading that a later scan has overtaken.
-- Prices saved by a Midas Quick Scan reach other addons without waiting.
-- An aborted or failed scan is no longer announced as a new scan.
-- An addon that registers for update notices again and again no longer crowds out others.
+- Lighter on price lookups when Auctionator is installed: a price with fresh Midas data is answered without asking Auctionator or reading Midas' exact age, and age and "exact" lookups skip the price guards. The answers are the same.
+- Addons are told to refresh when you close the auction house, since searches and Live Snipe move prices without any scan.
 
 ### Known limits
-- Beta: not everything here has been tested in game. Please report anything that behaves differently from 0.1.5.
+- Test build: nothing here has been tried in game yet. Please report anything that behaves differently from 0.1.6.
+- `/pactolus misses scan` only works with the auction house open, and only for items Midas can scan: gear with random suffixes is scanned through its base item. Midas decides when a scan may start and may say "try again in a minute".
+- "Cheapest units average" cannot price a suffix variant of gear on its own: it uses the current lowest price there.
 - An addon that only listens for price updates, and never asks for a price, is not listed.
 - Addons that read Auctionator's saved data directly instead of asking for a price (GoldSense and Auctionator PriceTracker, for example) are not affected.
 - Disenchant values use Midas prices. Auctionator's own auction price line in tooltips still shows Auctionator's numbers.

@@ -81,7 +81,7 @@ local function wrapLookup(v, name, what, byLink)
                 if byLink then id = R.ResolveLink(item) end
                 if id then
                     if counts and stats then stats.asked = stats.asked + 1 end
-                    local source, price, age, reason = R.Decide(id, metric, needAge)
+                    local source, price, age, reason = R.Decide(id, metric, needAge, what)
                     if reason == "midasdown" then markNeedsReady(callerID) end
                     markEarly(callerID)
                     if counts and (reason == "nomidas" or reason == "none") then
@@ -259,8 +259,9 @@ function ns.HookMidas()
     if midasHooked then return true end
     local api = rawget(_G, "MidasAPI")
     if type(api) ~= "table" or type(api.RegisterCallback) ~= "function" then return false end
-    -- SCAN_STOPPED is for Midas' Quick Scan, which stores prices without a SCAN_COMPLETE (see onMidasEvent)
-    for _, event in ipairs({ "READY", "SCAN_COMPLETE", "SCAN_STOPPED", "IMPORT_COMPLETE", "SERVER_PRICES_LOADED" }) do
+    -- SCAN_STOPPED is for Midas' Quick Scan, which stores prices without a SCAN_COMPLETE (see onMidasEvent).
+    -- AH_CLOSED: searches and Live Snipe move live prices during a visit without any event, so callers ask once at its end.
+    for _, event in ipairs({ "READY", "SCAN_COMPLETE", "SCAN_STOPPED", "IMPORT_COMPLETE", "SERVER_PRICES_LOADED", "AH_CLOSED" }) do
         pcall(api.RegisterCallback, event, onMidasEvent)
     end
     midasHooked = true

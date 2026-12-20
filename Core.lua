@@ -4,7 +4,7 @@ local addonName, ns = ...
 local L = ns.L
 
 ns.name = addonName
-ns.version = "0.1.6"
+ns.version = "0.1.7"
 
 -- callerID Pactolus uses for its own calls into Auctionator; never routed.
 ns.CALLER_ID = "Pactolus"
@@ -12,7 +12,7 @@ ns.CALLER_ID = "Pactolus"
 ns.MAX_CALLERS = 64
 ns.MAX_ID_LENGTH = 48
 ns.MODES = { midas = true, auctionator = true }
-ns.METRICS = { current = true, fair = true, live = true, quick = true }
+ns.METRICS = { current = true, fair = true, live = true, quick = true, depth = true }
 ns.POLICIES = { midasFirst = true, unlessStale = true, freshest = true }
 ns.STALE_MIN, ns.STALE_MAX = 1, 30
 -- Both guards count in percent away from Midas' fair price, the way Midas' tooltip says it ("35% below fair").
@@ -20,12 +20,15 @@ ns.STALE_MIN, ns.STALE_MAX = 1, 30
 ns.GUARD_MIN, ns.GUARD_MAX = 5, 90
 -- upper guard (opt-in): a price more than highGuardAbove percent over the fair price is replaced by the fair price
 ns.HIGH_GUARD_MIN, ns.HIGH_GUARD_MAX = 10, 900
+-- "Cheapest units average" price: how many of the cheapest units are averaged
+ns.DEPTH_MIN, ns.DEPTH_MAX = 2, 100
 ns.MAX_MISSES = 300
 
 ns.DEFAULTS = {
     enabled = true,
     defaultMode = "midas",
     metric = "current",
+    depthUnits = 5,
     policy = "unlessStale",
     staleDays = 3,
     guard = true,
@@ -126,6 +129,7 @@ local function sanitize(db)
     if days > ns.STALE_MAX then days = ns.STALE_MAX end
     db.staleDays = days
 
+    db.depthUnits = whole(db.depthUnits, ns.DEPTH_MIN, ns.DEPTH_MAX, D.depthUnits)
     if type(db.guard) ~= "boolean" then db.guard = D.guard end
     if type(db.welcome) ~= "boolean" then db.welcome = D.welcome end
     if type(db.standalone) ~= "boolean" then db.standalone = D.standalone end
@@ -161,6 +165,7 @@ local function sanitize(db)
     end
     -- schema 2 added db.modules (CallerModule settings); callers[] is unchanged, so an older Pactolus still reads it
     ns.CallerModules.InitSettings(db)
+    ns.Overlay.InitSettings(db)
     db.schema = 2
 end
 

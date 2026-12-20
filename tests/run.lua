@@ -3,11 +3,11 @@
 -- These are unit checks of the routing logic. They are NOT in-game results.
 
 local realPrint = print
-local FILES = { "Locale.lua", "Core.lua", "CallerModule/Registry.lua", "CallerModule/Default.lua",
+local FILES = { "Locale.lua", "Core.lua", "UI/Overlay.lua", "CallerModule/Registry.lua", "CallerModule/Default.lua",
     "CallerModule/ForeverFishing.lua", "Resolver.lua", "Standalone.lua", "Wrapper.lua", "Options.lua", "Commands.lua" }
 local GLOBALS = { "debugstack", "C_AddOns", "AUCTIONATOR_L_REAGENT_SEARCH", "Auctionator", "MidasAPI", "C_Item", "C_Container", "ItemLocation", "NUM_BAG_SLOTS", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
     "SLASH_PACTOLUS1", "issecretvalue", "InCombatLockdown", "GameTooltip", "MinimalSliderWithSteppersMixin",
-    "CreateFrame", "geterrorhandler", "GetLocale", "time", "UIParent" }
+    "CreateFrame", "hooksecurefunc", "ForeverFishing", "ForeverFishingJournal", "geterrorhandler", "GetLocale", "time", "UIParent" }
 
 ---------------------------------------------------------------------------
 -- tiny test framework
@@ -153,6 +153,13 @@ local function newWorld(opts)
     _G.GetLocale = function() return "enUS" end
     _G.geterrorhandler = function() return function(e) W.errors[#W.errors + 1] = tostring(e) end end
     _G.C_Timer = { After = function(_, fn) W.timers[#W.timers + 1] = fn end }
+    _G.hooksecurefunc = function(tbl, name, fn)
+        local orig = tbl[name]
+        tbl[name] = function(...) local r = orig(...); fn(...); return r end
+    end
+    if opts.ff then -- Forever Fishing builds its journal when it is first opened
+        _G.ForeverFishing = { ShowJournal = function() _G.ForeverFishingJournal = _G.ForeverFishingJournal or newFrame("Frame") end }
+    end
     _G.print = function(...)
         local parts = {}
         for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
@@ -426,7 +433,7 @@ test("Midas' age is only worked out when the answer or the policy reads it", fun
 
     -- nobody else has a price: a price lookup never needs the age; an age lookup does
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
-    eq(marketCalls, 0, "price lookup, no Auctionator price: no age work")
+    eq(marketCalls, 1, "price lookup, no Auctionator price: one cheap read decides, no exact age")
     eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 1, "an age lookup still answers")
     check(marketCalls > 0, "an age lookup reads Midas' age")
 
@@ -1101,6 +1108,18 @@ test("RegisterForDBUpdate: a full or price scan that stored nothing is not annou
     eq(calls, 2, "a stored full scan is relayed once")
 end)
 
+test("RegisterForDBUpdate: closing the auction house refreshes routed callers once", function()
+    boot()
+    local calls = 0
+    v1().RegisterForDBUpdate("Mastercraft", function() calls = calls + 1 end)
+    runTimers()
+    calls = 0
+    W.mData.fire("AH_CLOSED")
+    W.mData.fire("AH_CLOSED")
+    runTimers()
+    eq(calls, 1, "one callback per close")
+end)
+
 test("RegisterForDBUpdate: the same caller and function is kept once; Auctionator still hears every call", function()
     boot()
     local n, other, twin = 0, 0, 0
@@ -1557,20 +1576,20 @@ test("options: category, settings, dropdowns, slider and Callers page register",
     local log = W.settingsLog
     eq(log.category.name, "Pactolus")
     eq(log.registered, log.category)
-    eq(#log.settings, 14, "thirteen global settings and ForeverFishing's AH cut")
+    eq(#log.settings, 17, "fourteen global settings and three for ForeverFishing")
     local keys = {}
     for _, s in ipairs(log.settings) do
         keys[s.key] = true
-        eq(s.tbl, s.key == "ahCut" and ns.db.modules.ForeverFishing or ns.db, "bound to the saved table")
+        eq(s.tbl, (s.key == "ahCut" or s.key == "ahCut15" or s.key == "ahBadge") and ns.db.modules.ForeverFishing or ns.db, "bound to the saved table")
     end
-    for _, k in ipairs({ "enabled", "defaultMode", "metric", "policy", "staleDays", "guard", "guardBelow", "highGuard", "highGuardAbove", "variantFallback", "variantStaleDays", "standalone", "welcome" }) do check(keys[k], k) end
-    eq(#log.sliders, 4, "stale days, both guard percents and variant days sliders")
+    for _, k in ipairs({ "enabled", "defaultMode", "metric", "policy", "staleDays", "guard", "guardBelow", "highGuard", "highGuardAbove", "depthUnits", "variantFallback", "variantStaleDays", "standalone", "welcome" }) do check(keys[k], k) end
+    eq(#log.sliders, 5, "stale days, both guard percents, variant days and cheapest units sliders")
     eq(log.sliders[2].lo, 5)
     eq(log.sliders[2].hi, 90)
     eq(log.sliders[3].lo, 10)
     eq(log.sliders[3].hi, 900)
     eq(#log.dropdowns, 3)
-    eq(log.checkboxes, 7, "seven checkboxes, ForeverFishing's included")
+    eq(log.checkboxes, 9, "nine checkboxes, ForeverFishing's three included")
     for i, set in ipairs({ ns.MODES, ns.METRICS, ns.POLICIES }) do
         local offered, wanted = {}, {}
         for _, choice in ipairs(log.dropdowns[i]) do offered[#offered + 1] = choice.value end
@@ -1805,6 +1824,87 @@ test("caller module: the AH cut covers every source of a price, not the master s
     check(not ok and tostring(err):match("Usage"), "usage error: " .. tostring(err))
 end)
 
+test("caller module: the AH cut is 15% when chosen, and only ForeverFishing is touched", function()
+    boot()
+    W.mData.current[100], W.mData.lastSeen[100] = 4000, W.now
+    ahCut(true)
+    eq(v1().GetAuctionPriceByItemID("ForeverFishing", 100), 3800, "5%")
+    W.ns.CallerModules.Set("ForeverFishing", "ahCut15", true)
+    eq(v1().GetAuctionPriceByItemID("ForeverFishing", 100), 3400, "15%")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "nobody else")
+    ahCut(false)
+    eq(v1().GetAuctionPriceByItemID("ForeverFishing", 100), 4000, "cut off: 15% alone does nothing")
+end)
+
+local function journal()
+    local j = _G.ForeverFishingJournal
+    j.GetLeft = function() return 100 end
+    j.GetTop = function() return 500 end
+    return j
+end
+
+test("badge: appears on the ForeverFishing journal, cycles Off, 5%, 15%, drags, hides on right-click", function()
+    local ns = boot({ ff = true })
+    local badge = ns.FFBadge
+    eq(badge.Frame(), nil, "no journal yet: nothing built")
+    _G.ForeverFishing:ShowJournal()
+    local f = badge.Frame()
+    check(f and f.shown, "built and shown on the journal")
+    eq(f.label.text, ns.L.FF_BADGE_OFF)
+    f.scripts.OnClick(f, "LeftButton")
+    eq(f.label.text, ns.L.FF_BADGE_5)
+    eq(ns.db.modules.ForeverFishing.ahCut, true)
+    f.scripts.OnClick(f, "LeftButton")
+    eq(f.label.text, ns.L.FF_BADGE_15)
+    eq(ns.db.modules.ForeverFishing.ahCut15, true)
+    f.scripts.OnClick(f, "LeftButton")
+    eq(f.label.text, ns.L.FF_BADGE_OFF)
+    eq(ns.db.modules.ForeverFishing.ahCut15, false)
+    eq(ns.db.modules.ForeverFishing.ahCut, false)
+    -- a drag saves the offset from the journal's corner, and the click that ends a drag does nothing
+    local j = journal()
+    f.GetLeft, f.GetTop = function() return 130 end, function() return 520 end
+    f.scripts.OnDragStart(f)
+    f.scripts.OnDragStop(f)
+    f.scripts.OnClick(f, "LeftButton")
+    eq(f.label.text, ns.L.FF_BADGE_OFF, "the end of a drag is not a click")
+    -- a drag the game sends no click for must not swallow the next real click
+    f.scripts.OnMouseDown(f)
+    f.scripts.OnDragStart(f)
+    f.scripts.OnDragStop(f)
+    f.scripts.OnMouseDown(f)
+    f.scripts.OnClick(f, "LeftButton")
+    eq(f.label.text, ns.L.FF_BADGE_5, "the next click works")
+    f.scripts.OnClick(f, "LeftButton")
+    f.scripts.OnClick(f, "LeftButton")
+    eq(f.label.text, ns.L.FF_BADGE_OFF)
+    eq(ns.db.overlays.ForeverFishing.x, 30)
+    eq(ns.db.overlays.ForeverFishing.y, 20)
+    -- right-click hides it and the setting says so
+    f.scripts.OnClick(f, "RightButton")
+    eq(ns.db.modules.ForeverFishing.ahBadge, false)
+    check(not f.shown, "hidden")
+    -- the settings switch and the command bring it back, and the command resets the place
+    ns.CallerModules.Set("ForeverFishing", "ahBadge", true)
+    check(f.shown, "back")
+    ns.FFBadge.ResetPosition()
+    eq(ns.db.overlays.ForeverFishing.x, nil)
+    -- the master switch hides it
+    ns.db.enabled = false
+    ns.CallerModules.RefreshDisplays()
+    check(not f.shown, "Pactolus off: hidden")
+end)
+
+test("badge: without Forever Fishing nothing is built, and saved positions are repaired", function()
+    local ns = boot()
+    eq(ns.FFBadge.Frame(), nil)
+    ns = boot({ db = { overlays = { ForeverFishing = { x = "far", y = 12 }, [5] = {}, Other = "x" } } })
+    eq(ns.db.overlays.ForeverFishing.x, nil, "junk dropped")
+    eq(ns.db.overlays.ForeverFishing.y, 12, "good kept")
+    eq(ns.db.overlays[5], nil)
+    eq(ns.db.overlays.Other, nil)
+end)
+
 test("caller module: toggling tells that caller to refresh, even on pass-through", function()
     boot()
     local ff, mc = 0, 0
@@ -1939,6 +2039,125 @@ test("callers page: a caller detected while the page is open appears without reo
     for i = 1, 8 do v1().GetAuctionPriceByItemID("New" .. i, 1) end
     eq(runTimers(), 1, "one deferred refresh for many new callers")
     eq(pageText(), true, "a second page now")
+end)
+
+-- count the calls Pactolus makes into Midas and Auctionator
+local function countCalls()
+    local n = setmetatable({}, { __index = function() return 0 end })
+    local function wrap(tbl, name)
+        local f = tbl[name]
+        if not f then return end
+        tbl[name] = function(...) n[name] = n[name] + 1 return f(...) end
+    end
+    for _, name in ipairs({ "GetLivePrice", "GetIntraday", "GetMarketInfo", "GetFairPrice", "GetCurrentPrice" }) do
+        wrap(_G.MidasAPI, name)
+    end
+    for _, name in ipairs({ "GetAuctionPriceByItemID", "GetAuctionAgeByItemID" }) do wrap(W.ns.orig, name) end
+    return n
+end
+
+test("lighter lookups: a fresh item's price is answered without Auctionator or the exact age", function()
+    boot()
+    W.mData.current[100], W.mData.fair[100], W.mData.lastSeen[100] = 4000, 4500, W.now - 3600
+    W.aData.prices[100], W.aData.ages[100] = 3900, 0
+    local n = countCalls()
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
+    eq(n.GetAuctionPriceByItemID, 0, "Auctionator not asked")
+    eq(n.GetLivePrice, 0, "no live price read for the age")
+    eq(n.GetIntraday, 0)
+    -- stale by the coarse count: the old way of deciding still applies
+    W.mData.lastSeen[100] = W.now - 10 * DAY
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 3900, "stale Midas yields to fresher Auctionator")
+    check(n.GetAuctionPriceByItemID > 0, "Auctionator asked once Midas is stale")
+    -- a live reading refines a stale coarse age
+    W.mData.live[100] = { low = 4100, time = W.now - 60, current = true }
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "a fresh live price makes Midas fresh: Midas keeps the answer")
+    -- Midas knows no day for the item: decided as before
+    W.mData.lastSeen[100], W.mData.live[100] = nil, nil
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
+end)
+
+test("lighter lookups: age and exactness lookups skip the price guards; exactness stops at a Midas price", function()
+    boot()
+    W.mData.current[100], W.mData.fair[100], W.mData.lastSeen[100] = 4000, 4500, W.now - 2 * DAY
+    W.aData.prices[100], W.aData.ages[100] = 3900, 0
+    local n = countCalls()
+    eq(v1().GetAuctionAgeByItemID("Mastercraft", 100), 2)
+    eq(n.GetFairPrice, 0, "the guard's fair price is not read for an age")
+    eq(v1().IsAuctionDataExactByItemID("Mastercraft", 100), true)
+    eq(n.GetFairPrice, 0)
+    local asked = n.GetAuctionPriceByItemID
+    eq(v1().IsAuctionDataExactByItemID("Mastercraft", 100), true)
+    eq(n.GetAuctionPriceByItemID, asked, "exactness: Midas has a price, nobody else is asked")
+    eq(v1().IsAuctionDataExactByItemID("Mastercraft", 555), false, "nobody has a price")
+    W.aData.prices[555] = 10
+    eq(v1().IsAuctionDataExactByItemID("Mastercraft", 555), true, "only Auctionator has one")
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "the price lookup still guards")
+    eq(n.GetFairPrice, 1)
+end)
+
+test("misses scan: asks Midas to quick-scan the missed items and says why when it cannot", function()
+    boot()
+    local asked
+    local reply = { true }
+    _G.MidasAPI.RequestScan = function(kind, ids) asked = { kind = kind, ids = ids } return reply[1], reply[2] end
+    local function say(arg)
+        W.printed = {}
+        W.ns.HandleSlash("misses " .. arg)
+        return table.concat(W.printed, "\n")
+    end
+    check(say("scan"):find(W.ns.L.MISSES_SCAN_EMPTY, 1, true), "no misses: nothing to scan")
+    eq(asked, nil, "nothing asked")
+    v1().GetAuctionPriceByItemID("Mastercraft", 700)
+    v1().GetAuctionPriceByItemID("Mastercraft", 701)
+    v1().GetAuctionPriceByItemID("Mastercraft", 700)
+    check(say("scan"):find(string.format(W.ns.L.MISSES_SCAN_STARTED, 2), 1, true), "started, with the count")
+    eq(asked.kind, "quick")
+    table.sort(asked.ids)
+    eq(table.concat(asked.ids, ","), "700,701", "each item once")
+    reply = { false, "closed" }
+    check(say("scan"):find(W.ns.L.MISSES_SCAN_closed, 1, true), "auction house closed")
+    reply = { false, "fresh" }
+    check(say("scan"):find(W.ns.L.MISSES_SCAN_fresh, 1, true), "too soon")
+    reply = { false, "odd" }
+    check(say("scan"):find("odd", 1, true), "unknown reason is shown")
+    _G.MidasAPI.RequestScan = function() error("boom") end
+    check(say("scan"):find(W.ns.L.MISSES_SCAN_unsupported, 1, true), "a failing Midas call is reported, not raised")
+    _G.MidasAPI.RequestScan = nil
+    check(say("scan"):find(W.ns.L.MISSES_SCAN_NOMIDAS, 1, true), "a Midas without RequestScan")
+    eq(#W.errors, 0)
+end)
+
+test("price metric: cheapest units average reads Midas' offer book, per caller or default", function()
+    boot()
+    W.mData.current[100], W.mData.fair[100], W.mData.lastSeen[100] = 1000, 1500, W.now
+    W.mData.depth = { [100] = { ts = W.now - 3600, levels = {
+        { price = 1000, qty = 1, cum = 1 }, { price = 1200, qty = 2, cum = 3 }, { price = 2000, qty = 10, cum = 13 } } } }
+    _G.MidasAPI.GetDepth = function(i) return W.mData.depth[i] end
+    eq(W.ns.DEFAULTS.depthUnits, 5)
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 1000, "off until chosen")
+    W.ns.SetCaller("Mastercraft", "metric", "depth")
+    -- 1 x 1000 + 2 x 1200 + 2 x 2000 = 7400 over 5 units
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 1480)
+    W.ns.db.depthUnits = 2
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 1100, "the first two units: (1000 + 1200) / 2")
+    W.ns.db.depthUnits = 100
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), math.floor((1000 + 2400 + 20000) / 13), "fewer listed than asked: all of them")
+    W.ns.db.depthUnits = 5
+    W.mData.depth[100].ts = W.now - 4 * DAY
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 1000, "an old book: current price")
+    W.mData.depth[100] = nil
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 1000, "no book: current price")
+    W.mData.depth[100] = { ts = W.now, levels = { { price = "x", qty = 1 } } }
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 1000, "a damaged book: current price")
+    _G.MidasAPI.GetDepth = nil
+    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 1000, "a Midas without depth: current price")
+    eq(#W.errors, 0)
+    local ns = boot({ db = { metric = "depth", depthUnits = 1000 } })
+    eq(ns.db.metric, "depth", "a saved choice survives")
+    eq(ns.db.depthUnits, ns.DEPTH_MAX, "clamped")
+    ns = boot({ db = { depthUnits = "abc" } })
+    eq(ns.db.depthUnits, ns.DEFAULTS.depthUnits)
 end)
 
 realPrint(string.format("\n%d passed, %d failed", passed, #failures))

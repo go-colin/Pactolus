@@ -53,7 +53,21 @@ function M.Set(id, key, value)
     local saved = ns.db and ns.db.modules[id]
     if not saved or type(saved[key]) ~= type(value) or saved[key] == value then return end
     saved[key] = value
+    M.Changed(id)
+end
+
+-- a setting of the module changed (from Set or the settings page): tell the caller, and the module's own display
+function M.Changed(id)
     ns.NotifyListeners("CALLER", id)
+    local def = M.byID[id]
+    if def and def.onChange then def.onChange() end
+end
+
+-- the modules' own displays, after something outside their settings changed (the master switch)
+function M.RefreshDisplays()
+    for _, def in ipairs(M.list) do
+        if def.onChange then def.onChange() end
+    end
 end
 
 -- back to defaults, in place: the settings controls are bound to these tables
@@ -89,7 +103,7 @@ function M.ActiveText(id)
     local def, saved = M.byID[id], ns.db and ns.db.modules[id]
     local on = {}
     for _, option in ipairs(def and def.options or {}) do
-        if saved and saved[option.key] == true then on[#on + 1] = ns.L[option.short] end
+        if option.short and saved and saved[option.key] == true then on[#on + 1] = ns.L[option.short] end
     end
     return table.concat(on, ", ")
 end
