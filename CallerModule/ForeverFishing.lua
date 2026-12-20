@@ -3,7 +3,7 @@
 -- cut themselves must never get one here.
 --
 -- Which cut is yours to say: Pactolus cannot know where you will sell while you fish, so there is no detection. A badge
--- on Forever Fishing's journal shows the cut and changes it with a click (Off, 5%, 15%); the same choice is on this
+-- on Forever Fishing's fishing bar shows the cut and changes it with a click (Off, 5%, 15%); the same choice is on this
 -- addon's settings page.
 local addonName, ns = ...
 
@@ -61,11 +61,13 @@ badge = ns.Overlay.New({
 })
 ns.FFBadge = badge
 
--- Forever Fishing builds its journal when it is first opened, so look for it after each opening (a post-hook on its
--- own methods: nothing of theirs is replaced or called)
+-- The badge sits on Forever Fishing's fishing bar (ForeverFishingBar), the window that is open while you fish. The bar
+-- is built once at login and then only shown and hidden, so the badge is a child of it and follows it. Forever Fishing
+-- is only read: a post-hook on its start-up function, and the bar frame itself as the host.
 local hooked = false
 local function attach()
-    badge.Attach(_G.ForeverFishingJournal)
+    local FF = _G.ForeverFishing
+    badge.Attach((type(FF) == "table" and FF.bar) or _G.ForeverFishingBar)
 end
 
 local function hook()
@@ -73,12 +75,15 @@ local function hook()
     local FF = _G.ForeverFishing
     if type(FF) ~= "table" or not _G.hooksecurefunc then return end
     hooked = true
-    for _, method in ipairs({ "ShowJournal", "ShowCompactMasterChef" }) do
-        if type(FF[method]) == "function" then _G.hooksecurefunc(FF, method, attach) end
-    end
-    attach() -- already open when Pactolus got here
+    if type(FF.InitializeUI) == "function" then _G.hooksecurefunc(FF, "InitializeUI", attach) end
+    attach() -- the bar may be built already
 end
 
 hook()
 ns.On("ADDON_LOADED", function(name) if name == ID then hook() end end)
-ns.On("PLAYER_LOGIN", hook)
+ns.On("PLAYER_LOGIN", function()
+    hook()
+    attach()
+    -- Forever Fishing may finish its own start-up after ours: look again once
+    if type(_G.ForeverFishing) == "table" and _G.C_Timer and _G.C_Timer.After then _G.C_Timer.After(3, attach) end
+end)

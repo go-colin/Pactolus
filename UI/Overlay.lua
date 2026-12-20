@@ -54,7 +54,12 @@ function O.New(def)
     local function create()
         frame = CreateFrame("Button", nil, host, "BackdropTemplate")
         frame:SetSize(WIDTH, HEIGHT)
-        frame:SetFrameStrata("DIALOG")
+        -- The host may draw in a higher strata than a dialog (Forever Fishing's bar does), and a badge below its host's
+        -- strata is covered by the host's own frames: take the host's strata and sit above its frames.
+        local strata = host.GetFrameStrata and host:GetFrameStrata()
+        local level = host.GetFrameLevel and host:GetFrameLevel()
+        frame:SetFrameStrata(type(strata) == "string" and strata or "DIALOG")
+        frame:SetFrameLevel((type(level) == "number" and level or 0) + 20)
         frame:SetMovable(true)
         frame:SetClampedToScreen(true)
         frame:EnableMouse(true)

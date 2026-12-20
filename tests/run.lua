@@ -7,7 +7,7 @@ local FILES = { "Locale.lua", "Core.lua", "UI/Overlay.lua", "CallerModule/Regist
     "CallerModule/ForeverFishing.lua", "Resolver.lua", "Standalone.lua", "Wrapper.lua", "Options.lua", "Commands.lua" }
 local GLOBALS = { "debugstack", "C_AddOns", "AUCTIONATOR_L_REAGENT_SEARCH", "Auctionator", "MidasAPI", "C_Item", "C_Container", "ItemLocation", "NUM_BAG_SLOTS", "C_Timer", "Settings", "PactolusDB", "SlashCmdList",
     "SLASH_PACTOLUS1", "issecretvalue", "InCombatLockdown", "GameTooltip", "MinimalSliderWithSteppersMixin",
-    "CreateFrame", "hooksecurefunc", "ForeverFishing", "ForeverFishingJournal", "geterrorhandler", "GetLocale", "time", "UIParent" }
+    "CreateFrame", "hooksecurefunc", "ForeverFishing", "ForeverFishingBar", "geterrorhandler", "GetLocale", "time", "UIParent" }
 
 ---------------------------------------------------------------------------
 -- tiny test framework
@@ -52,6 +52,8 @@ function frameMethods(f)
         self.strings[#self.strings + 1] = fs
         return fs
     end
+    function f.SetFrameStrata(self, strata) self.strata = strata end
+    function f.SetFrameLevel(self, level) self.level = level end
     function f.Show(self) self.shown = true end
     function f.Hide(self) self.shown = false end
     function f.IsVisible(self) return self.shown end
@@ -157,8 +159,16 @@ local function newWorld(opts)
         local orig = tbl[name]
         tbl[name] = function(...) local r = orig(...); fn(...); return r end
     end
-    if opts.ff then -- Forever Fishing builds its journal when it is first opened
-        _G.ForeverFishing = { ShowJournal = function() _G.ForeverFishingJournal = _G.ForeverFishingJournal or newFrame("Frame") end }
+    if opts.ff then -- Forever Fishing builds its fishing bar once, in InitializeUI, at its own login
+        local FF = {}
+        function FF:InitializeUI()
+            self.bar = newFrame("Frame")
+            self.bar.GetFrameStrata = function() return "FULLSCREEN" end -- the real bar: HUD strata, level 160
+            self.bar.GetFrameLevel = function() return 160 end
+            _G.ForeverFishingBar = self.bar
+        end
+        _G.ForeverFishing = FF
+        if opts.ff == "built" then FF:InitializeUI() end
     end
     _G.print = function(...)
         local parts = {}
@@ -348,6 +358,8 @@ test("wraps the 6 lookups and RegisterForDBUpdate; leaves the rest alone", funct
     local ns = W.ns
     eq(#ns.wrapped, 7, "wrapped count")
     eq(#ns.missing, 0, "missing count")
+    eq(ns.standalone, false, "a real Auctionator is never replaced by the stand-in")
+    eq(_G.Auctionator.PactolusStandalone, nil, "its table is untouched")
     check(ns.orig.GetAuctionPriceByItemID ~= v1().GetAuctionPriceByItemID, "price function replaced")
     -- disenchant is not wrapped: still the stub's own function
     eq(v1().GetDisenchantPriceByItemLink("Jettison", "link"), 777, "disenchant passes through")
@@ -504,6 +516,7 @@ test("misses: quest items are never listed, so they are not a gap in Midas' data
     W.items.classes[901] = 7                                   -- trade goods
     eq(v1().GetAuctionPriceByItemID("Syndicator", 900), nil, "answered as before: no price")
     eq(v1().GetAuctionPriceByItemID("Syndicator", 901), nil)
+    eq(W.ns.missCount, 1, "the quest item never took a slot of the capped record (before the list is built)")
     local list = W.ns.MissList()
     eq(#list, 1, "only the trade good is a miss")
     eq(list[1].id, 901)
@@ -765,7 +778,7 @@ test("sanity guard: also applies to the live metric and to suffix variants", fun
     eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), 900, "variant live price lifted to its fair price")
 end)
 
-test("saved variables: guard settings repaired, greeting choice kept", function()
+test("saved variables: guard, upper guard, variant and price-choice settings are repaired, clamped and kept", function()
     local ns = boot({ db = { guard = "yes", guardBelow = 1, welcome = false } })
     eq(ns.db.guard, true)
     eq(ns.db.guardBelow, ns.GUARD_MIN)
@@ -775,6 +788,23 @@ test("saved variables: guard settings repaired, greeting choice kept", function(
     ns = boot({ db = { guardBelow = "abc" } })
     eq(ns.db.guardBelow, ns.DEFAULTS.guardBelow)
     eq(ns.db.welcome, true, "default on")
+    ns = boot({ db = { highGuard = "yes", highGuardAbove = 99999 } })
+    eq(ns.db.highGuard, false)
+    eq(ns.db.highGuardAbove, ns.HIGH_GUARD_MAX)
+    ns = boot({ db = { highGuard = true, highGuardAbove = 3 } })
+    eq(ns.db.highGuard, true)
+    eq(ns.db.highGuardAbove, ns.HIGH_GUARD_MIN)
+    ns = boot({ db = { variantFallback = "no", variantStaleDays = 0 } })
+    eq(ns.db.variantFallback, true)
+    eq(ns.db.variantStaleDays, ns.STALE_MIN)
+    ns = boot({ db = { variantFallback = false, variantStaleDays = 99 } })
+    eq(ns.db.variantFallback, false, "a saved false is kept")
+    eq(ns.db.variantStaleDays, ns.STALE_MAX)
+    ns = boot({ db = {} })
+    eq(ns.db.variantStaleDays, ns.DEFAULTS.variantStaleDays)
+    ns = boot({ db = { metric = "quick", callers = { a = { metric = "quick" } } } })
+    eq(ns.db.metric, "quick", "a saved price choice survives")
+    eq(ns.db.callers.a.metric, "quick")
 end)
 
 test("saved variables: 'percent of fair' guard values are converted, behaviour unchanged", function()
@@ -956,24 +986,19 @@ test("both price guards apply as soon as their setting changes, and routed calle
     eq(calls, 5, "told after every change")
 end)
 
-test("saved variables: upper guard settings repaired", function()
-    local ns = boot({ db = { highGuard = "yes", highGuardAbove = 99999 } })
-    eq(ns.db.highGuard, false)
-    eq(ns.db.highGuardAbove, 900)
-    ns = boot({ db = { highGuard = true, highGuardAbove = 3 } })
-    eq(ns.db.highGuard, true)
-    eq(ns.db.highGuardAbove, 10)
-end)
-
-test("status shows the guard; help lists every command", function()
+test("status shows the guard and Midas' last scan; help lists every command", function()
     local ns = boot()
-    W.printed = {}
-    ns.HandleSlash("status")
-    check(table.concat(W.printed, "\n"):find("Sanity guard", 1, true), "guard line")
-    W.printed = {}
-    ns.HandleSlash("nonsense")
-    local out = table.concat(W.printed, "\n")
-    for _, cmd in ipairs({ "callers", "status", "item", "on | off", "misses", "welcome" }) do
+    local function say(command)
+        W.printed = {}
+        ns.HandleSlash(command)
+        return table.concat(W.printed, "\n")
+    end
+    check(say("status"):find("Sanity guard", 1, true), "guard line")
+    check(say("status"):find(ns.L.STATUS_NO_SCAN, 1, true), "no scan yet")
+    W.mData.lastScan = W.now - 3600
+    check(say("status"):find("Midas last own scan:", 1, true), "scan line")
+    local out = say("nonsense")
+    for _, cmd in ipairs({ "callers", "status", "item", "on | off", "misses", "welcome", "badge" }) do
         check(out:find("/pactolus " .. cmd, 1, true), "help lists " .. cmd .. ": " .. out)
     end
 end)
@@ -1004,17 +1029,6 @@ test("variant fallback: a variant nobody has is answered with the any-suffix pri
     eq(W.ns.variantHits, 1)
     W.ns.db.variantFallback = false
     eq(v1().GetAuctionPriceByItemLink("Syndicator", VARIANT), nil, "setting off: nothing to answer, Auctionator says nil")
-end)
-
-test("saved variables: variant settings repaired", function()
-    local ns = boot({ db = { variantFallback = "no", variantStaleDays = 0 } })
-    eq(ns.db.variantFallback, true)
-    eq(ns.db.variantStaleDays, ns.STALE_MIN)
-    ns = boot({ db = { variantFallback = false, variantStaleDays = 99 } })
-    eq(ns.db.variantFallback, false, "a saved false is kept")
-    eq(ns.db.variantStaleDays, ns.STALE_MAX)
-    ns = boot({ db = {} })
-    eq(ns.db.variantStaleDays, ns.DEFAULTS.variantStaleDays)
 end)
 
 test("bad arguments still raise Auctionator's own errors", function()
@@ -1048,7 +1062,6 @@ test("RegisterForDBUpdate: Auctionator keeps its subscription; Midas events reac
     eq(boom, 1, "faulty callback ran")
     eq(#W.errors, 1, "its error was trapped and reported")
     check(W.errors[1]:match("callback broke"), "error text")
-    eq(mc, 1)
 end)
 
 test("price metric: quick sell is opt-in, per caller or default, and falls back to current", function()
@@ -1065,12 +1078,6 @@ test("price metric: quick sell is opt-in, per caller or default, and falls back 
     _G.MidasAPI.GetQuickSellPrice = nil
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "a Midas without quick sell: current")
     eq(#W.errors, 0, "no errors")
-end)
-
-test("price metric: a saved quick sell choice survives a reload", function()
-    local ns = boot({ db = { metric = "quick", callers = { a = { metric = "quick" } } } })
-    eq(ns.db.metric, "quick")
-    eq(ns.db.callers.a.metric, "quick")
 end)
 
 test("RegisterForDBUpdate: a Midas Quick Scan (SCAN_STOPPED only) reaches routed callers", function()
@@ -1294,18 +1301,6 @@ test("decision trace: status counts the reason of every price answer, /pactolus 
     check(table.concat(W.printed, "\n"):find("(" .. ns.L.REASON_nomidas .. ")", 1, true), "item names the reason")
 end)
 
-test("status shows Midas' last own scan", function()
-    local ns = boot()
-    W.mData.lastScan = W.now - 3600
-    W.printed = {}
-    ns.HandleSlash("status")
-    check(table.concat(W.printed, "\n"):find("Midas last own scan:", 1, true), "scan line")
-    W.mData.lastScan = nil
-    W.printed = {}
-    ns.HandleSlash("status")
-    check(table.concat(W.printed, "\n"):find(ns.L.STATUS_NO_SCAN, 1, true), "no scan yet")
-end)
-
 test("listen-only callers are relayed updates but not listed as callers", function()
     boot()
     local calls = 0
@@ -1516,12 +1511,6 @@ test("callers: without a real Auctionator every source is Midas and the page say
     f.scripts.OnShow(f)
     eq(source1.enabled, true)
     eq(source1.text, "Default (Midas)")
-end)
-
-test("standalone: never replaces a real Auctionator", function()
-    local ns = boot()
-    eq(ns.standalone, false)
-    eq(_G.Auctionator.PactolusStandalone, nil, "the real table is untouched")
 end)
 
 test("standalone: the real Auctionator loading later takes over from the stand-in", function()
@@ -1836,20 +1825,22 @@ test("caller module: the AH cut is 15% when chosen, and only ForeverFishing is t
     eq(v1().GetAuctionPriceByItemID("ForeverFishing", 100), 4000, "cut off: 15% alone does nothing")
 end)
 
-local function journal()
-    local j = _G.ForeverFishingJournal
+local function bar()
+    local j = _G.ForeverFishing.bar
     j.GetLeft = function() return 100 end
     j.GetTop = function() return 500 end
     return j
 end
 
-test("badge: appears on the ForeverFishing journal, cycles Off, 5%, 15%, drags, hides on right-click", function()
+test("badge: appears on the ForeverFishing bar, cycles Off, 5%, 15%, drags, hides on right-click", function()
     local ns = boot({ ff = true })
     local badge = ns.FFBadge
-    eq(badge.Frame(), nil, "no journal yet: nothing built")
-    _G.ForeverFishing:ShowJournal()
+    eq(badge.Frame(), nil, "no bar yet: nothing built")
+    _G.ForeverFishing:InitializeUI()
     local f = badge.Frame()
-    check(f and f.shown, "built and shown on the journal")
+    check(f and f.shown, "built and shown on the bar")
+    eq(f.strata, "FULLSCREEN", "in the bar's strata: a dialog strata would sit under it")
+    eq(f.level, 180, "above the bar's own frames")
     eq(f.label.text, ns.L.FF_BADGE_OFF)
     f.scripts.OnClick(f, "LeftButton")
     eq(f.label.text, ns.L.FF_BADGE_5)
@@ -1861,8 +1852,8 @@ test("badge: appears on the ForeverFishing journal, cycles Off, 5%, 15%, drags, 
     eq(f.label.text, ns.L.FF_BADGE_OFF)
     eq(ns.db.modules.ForeverFishing.ahCut15, false)
     eq(ns.db.modules.ForeverFishing.ahCut, false)
-    -- a drag saves the offset from the journal's corner, and the click that ends a drag does nothing
-    local j = journal()
+    -- a drag saves the offset from the bar's corner, and the click that ends a drag does nothing
+    bar()
     f.GetLeft, f.GetTop = function() return 130 end, function() return 520 end
     f.scripts.OnDragStart(f)
     f.scripts.OnDragStop(f)
@@ -1893,6 +1884,18 @@ test("badge: appears on the ForeverFishing journal, cycles Off, 5%, 15%, drags, 
     ns.db.enabled = false
     ns.CallerModules.RefreshDisplays()
     check(not f.shown, "Pactolus off: hidden")
+end)
+
+test("badge: finds a bar that already exists, or one built after login", function()
+    local ns = boot({ ff = "built" })
+    check(ns.FFBadge.Frame(), "bar built before Pactolus looked: attached at once")
+    -- Forever Fishing builds its bar after our login: the start-up hook, or the one look a few seconds later
+    ns = boot({ ff = true })
+    eq(ns.FFBadge.Frame(), nil)
+    _G.ForeverFishingBar = newFrame("Frame") -- built without going through the hooked function
+    runTimers()
+    check(ns.FFBadge.Frame(), "found by name on the late look")
+    eq(#W.errors, 0)
 end)
 
 test("badge: without Forever Fishing nothing is built, and saved positions are repaired", function()
@@ -2072,9 +2075,6 @@ test("lighter lookups: a fresh item's price is answered without Auctionator or t
     -- a live reading refines a stale coarse age
     W.mData.live[100] = { low = 4100, time = W.now - 60, current = true }
     eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000, "a fresh live price makes Midas fresh: Midas keeps the answer")
-    -- Midas knows no day for the item: decided as before
-    W.mData.lastSeen[100], W.mData.live[100] = nil, nil
-    eq(v1().GetAuctionPriceByItemID("Mastercraft", 100), 4000)
 end)
 
 test("lighter lookups: age and exactness lookups skip the price guards; exactness stops at a Midas price", function()

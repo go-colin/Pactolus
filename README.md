@@ -18,7 +18,7 @@ Named after the river whose golden sands gave Midas his gold, and the river he w
 - Upper price guard (off by default): a price more than 200% above Midas's fair price is replaced by the fair price (adjustable).
 - Works without Auctionator: the other addons then get an Auctionator-compatible price service backed by Midas alone, so their Auctionator options stay switched on.
 - Per-addon control on the Callers page: send any addon back to Auctionator, or give it its own price type. Installed addons and any addon that asks for a price are listed, as soon as it asks, with the addon's folder name when it asks under another one.
-- Forever Fishing: optionally take the auction house cut off the prices it gets (off by default; 5%, or 15% for a neutral auction house). A small badge on its journal shows the cut and changes it with a click; drag it to move it, right-click to hide it (`/pactolus badge` brings it back). No other addon is affected.
+- Forever Fishing: optionally take the auction house cut off the prices it gets (off by default; 5%, or 15% for a neutral auction house). A small badge on its fishing bar shows the cut and changes it with a click; drag it to move it, right-click to hide it (`/pactolus badge` brings it back). No other addon is affected.
 - Small footprint: no network access and no secure-action code. Pactolus only wraps Auctionator's API calls and keeps its own saved variables.
 
 ## Requirements
